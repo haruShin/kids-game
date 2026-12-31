@@ -6,16 +6,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const { build } = createRequire(path.resolve('x.js'))('esbuild');
-const dir = 'games/game1/src/e', read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+const dir = 'games/game1/src/f', read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
 const entry = `import * as THREE from 'three';
 import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, inTunnel } from './world.js';
-import { makeLoco, makeCar, makePart, partCenter, COLORS, KINDS, STEPS } from './models.js';
+import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, COACH, STEPS } from './models.js';
 import { createAudio } from './audio.js';
 ${read('tuning.js')}\n${process.env.EXTRA ?? ''}\n${read('kit.js')}\n${read('game.js').replace('  return {\n    layout()', (process.env.JUMP ?? '') + '  return {\n    layout()')}
-window.__game = { targets: GAME.targets, hint: GAME.hint, state: GAME.state }; // 自動検査の窓口
+window.__game = { targets: () => GAME.targets().map(KIT.toPage), hint: () => { const h = GAME.hint(); return h && (h.type === 'tap' ? { ...h, ...KIT.toPage(h) } : { ...h, from: KIT.toPage(h.from), to: KIT.toPage(h.to) }); }, state: GAME.state }; // 自動検査の窓口
 KIT.start();`;
 const r = await build({ stdin: { contents: entry, resolveDir: path.resolve(dir), loader: 'js' }, bundle: true, minify: true, format: 'iife', target: 'es2021', charset: 'utf8', legalComments: 'inline', write: false });
 const js = r.outputFiles[0].text.replaceAll('</script', '<\\/script');
-const out = process.env.OUT ?? 'games/game1/proto/e.html';
+const out = process.env.OUT ?? 'games/game1/proto/f.html';
 fs.writeFileSync(out, read('page.html').replace('/*GAME*/', () => js));
 console.log(`${out}: ${Math.round(fs.statSync(out).size / 1024)}KB`);

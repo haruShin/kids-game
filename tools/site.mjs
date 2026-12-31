@@ -27,10 +27,12 @@ for (const name of games) {
     const dest = path.join(OUT, name, id);
     fs.mkdirSync(dest, { recursive: true });
     const label = id ? `試作 ${id}` : '完成版';
+    const html = fs.readFileSync(path.join(src, f), 'utf8');
+    const orientation = html.match(/<meta name="game-orientation" content="(landscape|portrait)">/)?.[1]; // 向きを決めているゲームだけ
     fs.writeFileSync(path.join(dest, 'icon.svg'), ICON);
-    fs.writeFileSync(path.join(dest, 'manifest.webmanifest'), JSON.stringify({ name: id ? `${title}（${label}）` : title, short_name: title, start_url: './', scope: './', display: 'fullscreen', background_color: '#fdf3dc', theme_color: '#fdf3dc', icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }] }));
+    fs.writeFileSync(path.join(dest, 'manifest.webmanifest'), JSON.stringify({ name: id ? `${title}（${label}）` : title, short_name: title, start_url: './', scope: './', display: 'fullscreen', ...(orientation && { orientation }), background_color: '#fdf3dc', theme_color: '#fdf3dc', icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }] }));
     const head = '<meta name="robots" content="noindex"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg">';
-    fs.writeFileSync(path.join(dest, 'index.html'), fs.readFileSync(path.join(src, f), 'utf8').replace(/<head>/i, () => `<head>${head}`));
+    fs.writeFileSync(path.join(dest, 'index.html'), html.replace(/<head>/i, () => `<head>${head}`));
     return `<a href="${encodeURIComponent(name)}/${id ? encodeURIComponent(id) + '/' : ''}">${esc(label)}</a>`;
   });
   cards.push(`<section><h2>${esc(title)}</h2>${links.join('')}</section>`);
