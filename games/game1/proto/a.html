@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>ながーいれっしゃ</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fdf3dc; overscroll-behavior: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #memo { position: fixed; inset: auto 12px 12px; padding: 16px; border-radius: 12px; background: #fff; color: #222; font: 16px/1.7 system-ui, sans-serif; white-space: pre-line; box-shadow: 0 2px 16px #0003; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="memo" hidden></div>
+<script>
+'use strict';
+/* ========== TUNING: 調整する数値。テスト後の修正は、まずここだけで試す ========== */
+const TUNING = {
+  age: 4,            // 対象年齢（いちばん下）。触れる範囲の大きさが決まる
+  rounds: 10,        // 何両つなぐと完成か
+  magnet: 0.8,       // どれだけ近づくと吸いつくか（車両1両ぶん=1）
+  snapTime: 0.1,     // 吸いつく秒数
+  clankTime: 0.3,    // 衝撃が伝わるのを見せる秒数
+  goTime: 0.7,       // 1両ぶん進む秒数
+  rideTime: 7,       // 完成後に走る秒数
+  laps: 1.5,         // 完成後に何周するか
+  hintAfter: 5,      // 何秒触られなければ誘うか
+  volume: 0.25,      // 音の大きさ（0〜1）
+};
+
+/* ========== KIT: 共通の土台。原則さわらない ========== */
+const KIT = (() => {
+  const cv = document.getElementById('c'), g = cv.getContext('2d');
+  const memo = document.getElementById('memo');
+  const k = { g, w: 0, h: 0, idle: 0, feedback: 0, paused: false, sparks: [] };
+  k.minTarget = TUNING.age <= 5 ? 126 : TUNING.age <= 8 ? 95 : 63;
+  k.log = { opened: performance.now(), firstHit: null, hits: 0, misses: 0, finished: 0, replays: 0 };
+  let ac = null, last = 0, adult = null;
+
+  k.sound = (freq = 440, dur = 0.18, type = 'sine', slide = 1) => {
+    if (!ac || ac.state !== 'running') return;
+    const t = ac.currentTime, o = ac.createOscillator(), a = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(30, freq * slide), t + dur);
+    a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(TUNING.volume, t + 0.01);
+    a.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+  };
+  // 触った場所に出る反応。必ず見える形にし、数を数える
+  k.react = (x, y, color = '#c9b48a', n = 5) => {
+    k.feedback++;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 60 + Math.random() * 160;
+      k.sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: 0, color });
+    }
+    if (k.sparks.length > 200) k.sparks.splice(0, k.sparks.length - 200);
+  };
+  k.circle = (x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 7); g.fill(); };
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    k.w = window.innerWidth; k.h = window.innerHeight;
+    cv.width = k.w * dpr; cv.height = k.h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    GAME.layout();
+  }
+  function showMemo() {
+    const l = k.log, s = l.firstHit === null ? 'まだ' : ((l.firstHit - l.opened) / 1000).toFixed(1) + '秒';
+    memo.textContent = `大人用メモ（送信も保存もしません）\n最初に正しく触るまで: ${s}\n正しく触った: ${l.hits}回\n外れた: ${l.misses}回\n最後まで遊んだ: ${l.finished}回\nもう一度始めた: ${l.replays}回\n（この枠を触ると閉じます）`;
+    memo.hidden = false;
+  }
+  memo.addEventListener('pointerdown', () => { memo.hidden = true; });
+
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (!ac) { const C = window.AudioContext || window.webkitAudioContext; if (C) ac = new C(); }
+    if (ac && ac.state !== 'running') ac.resume().catch(() => {});
+    if (k.paused) return;
+    k.idle = 0;
+    if (e.clientX < 44 && e.clientY < 44) adult = setTimeout(showMemo, 1500); // 左上の長押し
+    if (GAME.down(e.clientX, e.clientY, e.pointerId)) { k.log.hits++; k.log.firstHit ??= performance.now(); }
+    else { k.log.misses++; k.react(e.clientX, e.clientY); k.sound(220, 0.08); }
+  });
+  cv.addEventListener('pointermove', (e) => { if (!k.paused) GAME.move(e.clientX, e.clientY, e.pointerId); });
+  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => { clearTimeout(adult); GAME.up(e.clientX, e.clientY, e.pointerId, t === 'pointercancel'); });
+  for (const t of ['contextmenu', 'dblclick', 'gesturestart', 'selectstart']) document.addEventListener(t, (e) => e.preventDefault());
+  document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+  document.addEventListener('visibilitychange', () => {
+    k.paused = document.hidden;
+    clearTimeout(adult);
+    if (ac) (k.paused ? ac.suspend() : ac.resume()).catch(() => {});
+    last = 0;
+  });
+
+  function frame(now) {
+    const dt = last ? Math.min((now - last) / 1000, 0.05) : 0; last = now;
+    if (!k.paused) {
+      k.idle += dt;
+      GAME.update(dt);
+      g.clearRect(0, 0, k.w, k.h);
+      GAME.draw();
+      k.sparks = k.sparks.filter((p) => (p.t += dt) < 0.5);
+      for (const p of k.sparks) { p.x += p.vx * dt; p.y += p.vy * dt; k.circle(p.x, p.y, 7 * (1 - p.t * 2), p.color); }
+      k.circle(14, 14, 3, '#0002');
+    }
+    requestAnimationFrame(frame);
+  }
+  k.start = () => { window.addEventListener('resize', resize); resize(); requestAnimationFrame(frame); };
+  return k;
+})();
+
+/* ========== GAME: 車両を引っぱって列車の後ろにつなぐ ========== */
+const GAME = (() => {
+  const COLORS = ['#e4572e', '#2e86ab', '#f3a712', '#8e5ea2', '#d1495b', '#3d7ea6', '#e07a2f'];
+  const KINDS = ['客車', '石炭', '果物', 'タンク', '丸太', '玉'];
+  // phase: ready=つなぐ車両を待つ / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=完成して走る
+  let scene = 'play', phase = 'ready', t = 0, clock = 0, chuffAt = 0;
+  let cars = [], loose = null, grab = null, head = 0, from = null, shock = 9, puffs = [], bag = [];
+  let M = null; // 画面サイズから決まる寸法
+
+  /* --- 線路。画面をぐるっと回る角丸の輪。s=0 が「つなぐ場所」 --- */
+  function measure() {
+    const w = KIT.w, h = KIT.h, small = Math.min(w, h);
+    const inset = Math.max(68, small * 0.12), W = w - inset * 2, H = h - inset * 2, r = Math.min(W, H) * 0.28;
+    const L = 2 * (W + H) - 8 * r + 2 * Math.PI * r;
+    const pitch = Math.min(L / (TUNING.rounds + 2.4), small * 0.3);
+    const len = pitch * 0.86, wid = pitch * 0.42;
+    const bw = Math.max(KIT.minTarget, pitch * 1.1), bh = Math.max(KIT.minTarget, wid * 1.6);
+    const mx = Math.max(bw / 2, inset + wid / 2 + len / 2 + 6), my = Math.max(bh / 2, inset + wid + 10);
+    M = { inset, W, H, r, L, pitch, len, wid, bw, bh, area: { x: mx, y: my, w: Math.max(0, w - mx * 2), h: Math.max(0, h - inset - bh - my) } };
+  }
+  function rail(s) {
+    const { inset: m, W, H, r, L } = M, q = Math.PI / 2 * r;
+    s = ((s % L) + L) % L;
+    const line = [[m + r, m + H, 0, W - 2 * r], [m + W, m + H - r, -1, H - 2 * r], [m + W - r, m, -2, W - 2 * r], [m, m + r, -3, H - 2 * r]];
+    for (const [x, y, k, d] of line) {
+      const a = k * Math.PI / 2, c = Math.cos(a), n = Math.sin(a);
+      if (s <= d) return { x: x + c * s, y: y + n * s, a };
+      s -= d;
+      if (s <= q) { // 左へ曲がる角
+        const b = s / r, ex = x + c * d + n * r, ey = y + n * d - c * r;
+        return { x: ex - Math.sin(a - b) * r, y: ey + Math.cos(a - b) * r, a: a - b };
+      }
+      s -= q;
+    }
+    return { x: m + r, y: m + H, a: 0 };
+  }
+  const place = (s) => { // 車輪2点が線路に乗るように置く
+    const d = M.len * 0.3, p = rail(s + d), q = rail(s - d);
+    return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, a: Math.atan2(p.y - q.y, p.x - q.x) };
+  };
+  const home = (n) => (n + 1) * M.pitch; // n両つないだときの機関車の位置
+  const headPos = () => home(cars.length) + head * M.pitch;
+  const spot = () => ({ x: M.area.x + loose.u * M.area.w, y: M.area.y + loose.v * M.area.h });
+
+  function spawn(first) {
+    if (!bag.length) bag = KINDS.map((k) => ({ k, o: Math.random() })).sort((a, b) => a.o - b.o).map((b) => b.k);
+    loose = { kind: bag.pop(), color: COLORS[(cars.length + 1) % COLORS.length], u: first ? 0.5 : Math.random(), v: first ? 0.6 : Math.random(), born: 0 };
+    Object.assign(loose, spot());
+  }
+  function reset() { cars = []; head = 0; phase = 'ready'; t = 0; grab = null; shock = 9; spawn(true); }
+
+  const settled = () => loose && Math.hypot(loose.x - spot().x, loose.y - spot().y) < 2;
+  const box = (id, x, y, w, h) => ({ id, x: x - w / 2, y: y - h / 2, w, h });
+  const endSize = () => Math.max(KIT.minTarget, M.pitch * 1.1);
+  function targets() {
+    if (scene === 'end') return [box('もう一回', KIT.w / 2, KIT.h / 2, endSize(), endSize())];
+    if (phase !== 'ready' || !loose || grab !== null || !settled()) return [];
+    const d = rail(0);
+    return [box('車両', loose.x, loose.y, M.bw, M.bh), box('つなぐ場所', d.x, d.y, M.bw, M.bh)];
+  }
+  const inside = (r, x, y, m = 0) => x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m;
+
+  function couple() {
+    grab = null; phase = 'snap'; t = 0; from = { x: loose.x, y: loose.y };
+  }
+  function clank() {
+    const p = rail(0), n = cars.length;
+    cars.push(loose); head = -1; loose = null; phase = 'clank'; t = 0; shock = 0;
+    KIT.react(p.x + M.len / 2, p.y, '#fff3b0', 16); KIT.react(p.x + M.len / 2, p.y, cars[n].color, 8);
+    KIT.sound(150, 0.16, 'square', 0.5);
+    KIT.sound(330 * Math.pow(2, [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19][n % 12] / 12), 0.35, 'triangle', 1.02);
+    if (navigator.vibrate) navigator.vibrate(25);
+  }
+  function whistle() { KIT.sound(622, 0.5, 'triangle', 1.01); KIT.sound(784, 0.5, 'triangle', 1.01); }
+  function chuff(s) {
+    KIT.sound(110, 0.09, 'sawtooth', 0.6);
+    const p = place(s), c = M.len * 0.26;
+    puffs.push({ x: p.x + Math.cos(p.a) * c, y: p.y + Math.sin(p.a) * c, t: 0 });
+    if (puffs.length > 30) puffs.shift();
+  }
+  const ease = (u) => u * u * (3 - 2 * u);
+
+  function update(dt) {
+    t += dt; clock += dt; shock += dt;
+    puffs = puffs.filter((p) => (p.t += dt) < 1.1);
+    if (scene === 'end') return;
+    if (loose) {
+      loose.born += dt;
+      if (phase === 'ready' && grab === null) { // 離した所か、近くの広い所へ落ち着く
+        const p = spot(), k = Math.min(1, dt * 14);
+        loose.x += (p.x - loose.x) * k; loose.y += (p.y - loose.y) * k;
+      }
+    }
+    if (phase === 'snap') {
+      const u = Math.min(1, t / TUNING.snapTime), p = rail(0);
+      loose.x = from.x + (p.x - from.x) * u * u; loose.y = from.y + (p.y - from.y) * u * u;
+      if (u >= 1) clank();
+    } else if (phase === 'clank') {
+      if (t < TUNING.clankTime) return;
+      t = 0; chuffAt = 0;
+      if (cars.length >= TUNING.rounds) { phase = 'ride'; whistle(); } else phase = 'go';
+    } else if (phase === 'go') {
+      const u = Math.min(1, t / TUNING.goTime);
+      head = -1 + ease(u);
+      if (t >= chuffAt) { chuff(headPos()); chuffAt += TUNING.goTime / 3; }
+      if (u >= 1) { head = 0; phase = 'ready'; t = 0; spawn(false); KIT.sound(660, 0.08, 'sine', 1.3); }
+    } else if (phase === 'ride') {
+      const u = Math.min(1, t / TUNING.rideTime);
+      head = -1 + ease(u) * (TUNING.laps * M.L / M.pitch);
+      if (t >= chuffAt && u < 0.97) { chuff(headPos()); chuffAt += 0.2 + 0.25 * Math.abs(u - 0.5) * 2; }
+      if (u >= 1) { scene = 'end'; t = 0; KIT.log.finished++; KIT.sound(523, 0.7, 'sine', 1.01); }
+    }
+  }
+
+  /* --- 絵。x が進む向き、真上から見た形 --- */
+  function block(x, y, w, h, r, color) { const g = KIT.g; g.fillStyle = color; g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, r); g.fill(); }
+  function at(p, scale, fn) { const g = KIT.g; g.save(); g.translate(p.x, p.y); g.rotate(p.a || 0); g.scale(scale, scale); fn(); g.restore(); }
+  function drawCar(c) {
+    const l = M.len, w = M.wid, g = KIT.g;
+    block(0, w * 0.1, l, w, w * 0.22, '#0002');
+    block(l * 0.53, 0, l * 0.12, w * 0.16, 2, '#444'); block(-l * 0.53, 0, l * 0.12, w * 0.16, 2, '#444');
+    block(0, 0, l, w, w * 0.22, c.color);
+    if (c.kind === '客車') { block(0, 0, l * 0.84, w * 0.62, w * 0.14, '#fff6e0'); for (const i of [-1, 0, 1]) block(i * l * 0.25, 0, l * 0.15, w * 0.4, 3, '#7cc4e0'); return; }
+    if (c.kind === 'タンク') { block(0, 0, l * 0.86, w * 0.68, w * 0.34, '#e8edf0'); block(0, -w * 0.14, l * 0.62, w * 0.1, w * 0.05, '#fff'); KIT.circle(0, 0, w * 0.15, c.color); return; }
+    block(0, 0, l * 0.84, w * 0.7, w * 0.1, '#5a4634');
+    if (c.kind === '丸太') { for (const i of [-1, 0, 1]) block(0, i * w * 0.21, l * 0.76, w * 0.18, w * 0.09, i ? '#c68b4f' : '#dba566'); return; }
+    if (c.kind === '玉') { KIT.circle(0, 0, w * 0.4, '#fff'); g.fillStyle = '#ff5d73'; g.beginPath(); g.arc(0, 0, w * 0.4, -0.6, 0.6); g.arc(0, 0, w * 0.4, Math.PI - 0.6, Math.PI + 0.6); g.fill(); return; }
+    const fruit = ['#e63946', '#ffb703', '#7cb518'];
+    for (let i = 0; i < 8; i++) KIT.circle((i % 4 - 1.5) * l * 0.19, (i < 4 ? -1 : 1) * w * 0.16, w * 0.17, c.kind === '石炭' ? (i % 2 ? '#2b2b2b' : '#474747') : fruit[i % 3]);
+  }
+  function drawLoco() {
+    const l = M.len, w = M.wid;
+    block(0, w * 0.1, l, w, w * 0.25, '#0002');
+    block(-l * 0.53, 0, l * 0.12, w * 0.16, 2, '#444');
+    block(0, 0, l, w * 0.94, w * 0.2, '#2f4858');
+    block(l * 0.14, 0, l * 0.68, w * 0.66, w * 0.33, '#33a07a');
+    block(l * 0.5, 0, l * 0.07, w * 0.8, 3, '#d64933');
+    block(-l * 0.28, 0, l * 0.36, w * 1.04, w * 0.12, '#1f6f54'); block(-l * 0.28, 0, l * 0.22, w * 0.7, w * 0.1, '#ffd166');
+    KIT.circle(l * 0.26, 0, w * 0.2, '#2b2b2b'); KIT.circle(l * 0.26, 0, w * 0.11, '#666'); KIT.circle(l * 0.02, 0, w * 0.12, '#ffd166');
+  }
+  function drawTrack() {
+    const g = KIT.g, w = M.wid;
+    const n = Math.round(M.L / (w * 0.55));
+    g.strokeStyle = '#b08a5b'; g.lineWidth = w * 0.18; g.lineCap = 'butt'; g.beginPath();
+    for (let i = 0; i < n; i++) { const p = rail(i / n * M.L), x = -Math.sin(p.a) * w * 0.5, y = Math.cos(p.a) * w * 0.5; g.moveTo(p.x - x, p.y - y); g.lineTo(p.x + x, p.y + y); }
+    g.stroke();
+    g.strokeStyle = '#7d8790'; g.lineWidth = Math.max(2.5, w * 0.07);
+    for (const o of [-1, 1]) { const d = o * w * 0.27; g.beginPath(); g.roundRect(M.inset - d, M.inset - d, M.W + d * 2, M.H + d * 2, M.r + d); g.stroke(); }
+  }
+  function draw() {
+    const g = KIT.g;
+    g.fillStyle = '#cfe6b0'; g.fillRect(0, 0, KIT.w, KIT.h);
+    drawTrack();
+    if (scene === 'play' && phase === 'ready') { // つなぐ場所を、車両の形の点線で見せる
+      const d = rail(0), on = grab !== null;
+      at(d, 1 + Math.sin(clock * (on ? 9 : 4)) * (on ? 0.07 : 0.03), () => {
+        block(0, 0, M.len, M.wid, M.wid * 0.22, on ? '#fffc' : '#fff8');
+        g.strokeStyle = '#e4572e'; g.lineWidth = 3; g.setLineDash([9, 7]); g.beginPath(); g.roundRect(-M.len / 2, -M.wid / 2, M.len, M.wid, M.wid * 0.22); g.stroke();
+      });
+    }
+    // つないだ衝撃が、後ろから前へ順に伝わる
+    const jolt = (i) => { const q = shock - i * 0.035; return q > 0 && q < 0.3 ? Math.sin(q / 0.3 * Math.PI) * M.pitch * 0.09 : 0; };
+    const hs = headPos(), N = cars.length;
+    cars.forEach((c, i) => at(place(hs - (i + 1) * M.pitch + jolt(N - 1 - i)), 1, () => drawCar(c)));
+    at(place(hs + jolt(N)), 1, drawLoco);
+    for (const p of puffs) KIT.circle(p.x + p.t * 8, p.y - p.t * 26, M.wid * (0.14 + p.t * 0.26), `rgba(255,255,255,${0.85 * (1 - p.t / 1.1)})`);
+    if (loose) {
+      const inv = phase === 'ready' && grab === null && KIT.idle > TUNING.hintAfter;
+      if (inv) { // 触られないときは、車両の影が「つなぐ場所」まで動いて見せる
+        const u = ease(Math.min(1, (clock % 2) / 1.4)), d = rail(0);
+        g.globalAlpha = 0.45; at({ x: loose.x + (d.x - loose.x) * u, y: loose.y + (d.y - loose.y) * u }, 1, () => drawCar(loose)); g.globalAlpha = 1;
+      }
+      const pop = Math.min(1, loose.born / 0.2), s = pop * (grab !== null ? 1.15 : phase === 'snap' ? 1.05 : 1 + Math.sin(clock * 3) * 0.025);
+      at({ x: loose.x, y: loose.y, a: inv ? Math.sin(clock * 12) * 0.06 : 0 }, s, () => drawCar(loose));
+    }
+    if (scene === 'end') { // 落ち着いた終わり。触ったときだけ、もう一回
+      const x = KIT.w / 2, y = KIT.h / 2, s = endSize();
+      KIT.circle(x, y, s * 0.46, '#fff');
+      g.strokeStyle = '#2e86ab'; g.lineWidth = s * 0.07; g.lineCap = 'round';
+      g.beginPath(); g.arc(x, y, s * 0.22, -0.4, 4.6); g.stroke();
+      const ex = x + Math.cos(-0.4) * s * 0.22, ey = y + Math.sin(-0.4) * s * 0.22;
+      g.beginPath(); g.moveTo(ex - s * 0.12, ey + s * 0.01); g.lineTo(ex, ey); g.lineTo(ex + s * 0.03, ey - s * 0.13); g.stroke();
+    }
+  }
+
+  return {
+    layout() { measure(); if (!loose && !cars.length) reset(); else if (loose && grab === null) Object.assign(loose, spot()); },
+    down(x, y, id) {
+      if (scene === 'end') {
+        if (t < 1 || !inside(targets()[0], x, y)) return false; // 終わった直後の連打で始まらないように
+        scene = 'play'; reset(); KIT.log.replays++;
+        KIT.react(x, y, COLORS[0], 12); KIT.sound(523, 0.2);
+        return true;
+      }
+      if (phase === 'ride') { KIT.react(x, y, '#ffffff', 8); whistle(); return true; }
+      if (phase !== 'ready' || !loose || !inside(box('', loose.x, loose.y, M.bw, M.bh), x, y, 24)) return false;
+      grab = { id, dx: loose.x - x, dy: loose.y - y };
+      KIT.react(x, y, loose.color, 8); KIT.sound(440, 0.1, 'triangle', 1.4);
+      return true;
+    },
+    move(x, y, id) {
+      if (!grab || grab.id !== id) return;
+      KIT.idle = 0;
+      loose.x = x + grab.dx; loose.y = y + grab.dy;
+      const d = rail(0);
+      if (Math.hypot(loose.x - d.x, loose.y - d.y) < M.pitch * TUNING.magnet) couple(); // 近づくだけで吸いつく
+    },
+    up(x, y, id) {
+      if (!grab || grab.id !== id) return;
+      grab = null;
+      const d = rail(0), hs = headPos();
+      let near = Math.abs(loose.x - d.x) < M.bw && Math.abs(loose.y - d.y) < M.bh;
+      for (let i = 0; i <= cars.length; i++) { const p = rail(hs - i * M.pitch); near ||= Math.hypot(loose.x - p.x, loose.y - p.y) < M.pitch * 0.55; }
+      if (near) { couple(); return; } // 列車のどこに重ねても、後ろへ回ってつながる
+      const f = (v, a, n) => (n > 0 ? Math.min(1, Math.max(0, (v - a) / n)) : 0.5);
+      loose.u = f(loose.x, M.area.x, M.area.w); loose.v = f(loose.y, M.area.y, M.area.h);
+    },
+    update, draw, targets,
+    hint() {
+      if (scene === 'end') return { type: 'tap', x: KIT.w / 2, y: KIT.h / 2 };
+      if (!targets().length) return null;
+      const d = rail(0);
+      return { type: 'drag', from: { x: loose.x, y: loose.y }, to: { x: d.x, y: d.y } };
+    },
+    state: () => ({ scene, round: cars.length, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
+  };
+})();
+
+window.__game = { targets: GAME.targets, hint: GAME.hint, state: GAME.state }; // 自動検査の窓口
+KIT.start();
+</script>
+</body>
+</html>
