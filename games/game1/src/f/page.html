@@ -3,10 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="game-orientation" content="landscape">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>ながーいれっしゃ</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6f7; overscroll-behavior: none; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  canvas { position: fixed; left: 0; top: 0; transform-origin: 0 0; display: block; touch-action: none; }
+  #safe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   #memo { position: fixed; inset: auto 12px 12px; padding: 16px; border-radius: 12px; background: #fff; color: #222; font: 16px/1.7 system-ui, sans-serif; white-space: pre-line; box-shadow: 0 2px 16px #0003; }
 </style>
@@ -15,6 +19,7 @@
 <canvas id="gl"></canvas>
 <canvas id="c"></canvas>
 <div id="memo" hidden></div>
+<div id="safe"></div>
 <script>
 /*GAME*/
 </script>

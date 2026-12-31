@@ -28,9 +28,14 @@ const KIT = (() => {
   };
   k.circle = (x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 7); g.fill(); };
 
+  const local = (e) => (k.turn ? [e.clientY, window.innerWidth - e.clientX] : [e.clientX, e.clientY]); // 画面の座標 → ゲームの座標
+  k.toPage = (r) => (!k.turn ? r : r.w ? { ...r, x: window.innerWidth - r.y - r.h, y: r.x, w: r.h, h: r.w } : { x: window.innerWidth - r.y, y: r.x }); // その逆
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    k.w = window.innerWidth; k.h = window.innerHeight;
+    const W = window.innerWidth, H = window.innerHeight, c = getComputedStyle(document.getElementById('safe')), e = ['Left', 'Top', 'Right', 'Bottom'].map((s) => Math.max(24, parseFloat(c['padding' + s]) || 0));
+    k.turn = H > W; k.w = Math.max(W, H); k.h = Math.min(W, H); // いつも横長で描く。縦のままなら、絵を90度回す
+    const [l, t, r, b] = k.turn ? [e[1], e[2], e[3], e[0]] : e; k.pad = { l, t, r, b }; // 端は、ホームへ戻る操作に使われるので空ける
+    for (const el of document.querySelectorAll('canvas')) Object.assign(el.style, { width: k.w + 'px', height: k.h + 'px', transform: k.turn ? `translateX(${W}px) rotate(90deg)` : 'none' });
     cv.width = k.w * dpr; cv.height = k.h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
     GAME.layout();
   }
@@ -45,15 +50,29 @@ const KIT = (() => {
     e.preventDefault();
     if (!ac) { const C = window.AudioContext || window.webkitAudioContext; if (C) ac = new C(); }
     if (ac && ac.state !== 'running') ac.resume().catch(() => {});
+    guard();
     if (k.paused) return;
+    const [x, y] = local(e);
     k.idle = 0;
-    if (e.clientX < 44 && e.clientY < 44) adult = setTimeout(showMemo, 1500); // 左上の長押し
-    if (GAME.down(e.clientX, e.clientY, e.pointerId)) { k.log.hits++; k.log.firstHit ??= performance.now(); }
-    else { k.log.misses++; k.react(e.clientX, e.clientY); k.sound(220, 0.08); }
+    if (x < 44 && y < 44) adult = setTimeout(showMemo, 1500); // 左上の長押し
+    if (GAME.down(x, y, e.pointerId)) { k.log.hits++; k.log.firstHit ??= performance.now(); }
+    else { k.log.misses++; k.react(x, y); k.sound(220, 0.08); }
   });
-  cv.addEventListener('pointermove', (e) => { if (!k.paused) GAME.move(e.clientX, e.clientY, e.pointerId); });
-  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => { clearTimeout(adult); GAME.up(e.clientX, e.clientY, e.pointerId, t === 'pointercancel'); });
+  cv.addEventListener('pointermove', (e) => { if (!k.paused) GAME.move(...local(e), e.pointerId); });
+  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => { clearTimeout(adult); GAME.up(...local(e), e.pointerId, t === 'pointercancel'); if (t === 'pointerup') { if (ac && ac.state !== 'running' && !document.hidden) ac.resume().catch(() => {}); wide(); } });
   for (const t of ['contextmenu', 'dblclick', 'gesturestart', 'selectstart']) document.addEventListener(t, (e) => e.preventDefault());
+  /* --- うっかり画面を離れないための守り --- */
+  // 全画面にできる端末では全画面にする。端をなぞっても、1回目はバーが出るだけになる（iPhoneにはこの機能がない）
+  function wide() {
+    const el = document.documentElement; if (document.fullscreenElement || !el.requestFullscreen || !matchMedia('(pointer: coarse)').matches) return;
+    el.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+  }
+  // 「戻る」は1回目を受け流す。2秒以内にもう一度戻ると、本当に戻る
+  let guarded = false, back = -9999;
+  function guard() { if (guarded) return; guarded = true; try { history.pushState({ stay: 1 }, ''); } catch { /* 使えない端末では何もしない */ } }
+  window.addEventListener('popstate', () => { const now = performance.now(); if (now - back < 2000) { history.back(); return; } back = now; guarded = false; guard(); guarded = false; });
+  // 端から始まる指は、ブラウザの「戻る・進む」に渡さない
+  document.addEventListener('touchstart', (e) => { const x = e.touches[0].clientX; if (x < 30 || x > window.innerWidth - 30) e.preventDefault(); }, { passive: false });
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
   document.addEventListener('visibilitychange', () => {

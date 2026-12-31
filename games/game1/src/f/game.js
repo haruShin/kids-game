@@ -1,9 +1,10 @@
 /* ========== GAME: 機関車を組み立て、車両をつなぎ、駅から駅へ運転する（3D） ========== */
 const GAME = (() => {
   const LAST = STEPS.length, FOV = 42;
-  // phase: build=部品を選ぶ / ready=車両を選ぶ。出発もできる / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=運転 / stop=駅に着く
-  let scene = 'play', phase = 'build', t = 0, clock = 0, step = 0, here = 0, L = null;
-  let cars = [], tray = [], loose = null, grab = null, from = null, hole = 0, shock = 9, bag = [], design = [];
+  // phase: build=部品を選ぶ / built=機関車の完成。貨車へ進むボタンを待つ / off=取り外す / ready=車両を選ぶ。出発もできる / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=運転 / stop=駅に着く
+  let scene = 'play', phase = 'build', yard = false, undoId = null, kept = 0, t = 0, // yard=車両をつなぐ場面
+    clock = 0, step = 0, here = 0, L = null;
+  let cars = [], tray = [], loose = null, grab = null, from = null, hole = 0, shock = 9, bags = {}, design = [];
   let pos = 0, v = 0, goal = 0, start = 0, throttle = 0, lastPress = 9, tooted = 9, hornAt = -9, bellAt = 0, chuffN = 0;
   const press = new Map(); // 押している指 → ボタン
 
@@ -32,12 +33,12 @@ const GAME = (() => {
   const full = () => cars.length >= TUNING.rounds, canGo = () => phase === 'ready' && cars.length > 0, moving = () => phase === 'ride' || phase === 'stop';
 
   /* --- 画面の割りつけ --- */
-  function measure() {
-    const w = KIT.w, h = KIT.h, S = KIT.minTarget; let slots, go, aim;
-    if (w >= S * 4 + 8) { const g = Math.min(S * 1.25, (w - 8) / 4), y = h - S / 2 - 4; slots = [-1.5, -0.5, 0.5].map((k) => ({ x: w / 2 + k * g, y })); go = { x: w / 2 + 1.5 * g, y }; aim = (h - S - 8) / 2; }
-    else if (w >= S * 3 + 12) { const g = (w - 4) / 3, y = h - S / 2 - 10; slots = [-1, 0, 1].map((k) => ({ x: w / 2 + k * g, y })); go = { x: w - S / 2 - 4, y: y - S - 8 }; aim = (h - S - 20) * 0.5; }
-    else { const y = h - S / 2 - 4; slots = [{ x: w / 2 - S / 2, y }, { x: w / 2 + S / 2, y }, { x: w / 2 - S / 2, y: y - S }]; go = { x: w / 2 + S / 2, y: y - S }; aim = (h - 2 * S - 8) / 2; }
-    L = { slots, go, aim, S };
+  function measure() { // いつも横長。右の列にボタン、下に選ぶ物、残りが景色
+    const w = KIT.w, h = KIT.h, S = KIT.minTarget, side = Math.min(1, (w - S * 4) / (KIT.pad.l + KIT.pad.r)), tall = Math.min(1, (h - S * 2) / (KIT.pad.t + KIT.pad.b));
+    const l = KIT.pad.l * side, mr = KIT.pad.r * side, top = KIT.pad.t * tall, yb = h - KIT.pad.b * tall - S / 2, xr = w - mr - S / 2, room = xr - S / 2 - l, g = Math.min(S * 1.25, room / 3);
+    const slots = [-1, 0, 1].map((k) => ({ x: l + room / 2 + k * g, y: yb })), go = { x: xr, y: yb }, undo = { x: xr, y: yb - S }, low = yb - S / 2;
+    const area = (x0, x1, y0, y1) => ({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 });
+    L = { slots, go, undo, S, l, top, yb, xr, low, pick: area(l, xr - S / 2, 14, low - 10), ride: area(l + 6, w - mr - 6, 16, low + 6), end: area(l + 6, w - mr - 6, 16, low - 6) };
     const xs = slots.map((p) => p.x), ys = slots.map((p) => p.y), x0 = Math.min(...xs) - S / 2 + 4, x1 = Math.max(...xs) + S / 2 - 4, y0 = Math.min(...ys) - S / 2 + 4, y1 = Math.max(...ys) + S / 2 - 2, r = 22;
     const s = new THREE.Shape(), a = (x1 - x0) / 2, b = (y1 - y0) / 2; s.moveTo(-a + r, -b); s.lineTo(a - r, -b); s.quadraticCurveTo(a, -b, a, -b + r); s.lineTo(a, b - r); s.quadraticCurveTo(a, b, a - r, b); s.lineTo(-a + r, b); s.quadraticCurveTo(-a, b, -a, b - r); s.lineTo(-a, -b + r); s.quadraticCurveTo(-a, -b, -a + r, -b);
     panel.geometry.dispose(); panel.geometry = new THREE.ShapeGeometry(s); L.panel = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
@@ -45,23 +46,36 @@ const GAME = (() => {
   }
 
   /* --- カメラ。場面ごとの「ねらい」へ、なめらかに移る --- */
-  const cam = { mode: '', look: V3(), off: V3(), aim: 0, dLook: V3(), dOff: V3(), dAim: 0 };
-  function wish() {
-    const tall = KIT.h > KIT.w, p = pointAt(pos), dir = (x, y, z, d) => V3(x, y, z).normalize().multiplyScalar(d);
-    if (scene === 'end') return ['end', p.clone().add(V3(tall ? -0.9 : -2.6, 0.5, -0.5)), dir(0.42, 0.42, 0.85, tall ? 14 : 9), KIT.h * (tall ? 0.4 : 0.36)];
-    if (phase === 'ride' || phase === 'stop') return ['ride', p.clone().add(V3(tall ? -0.2 : 0.4, 0.35, tall ? -0.2 : 0)), (() => { const x = xAt(pos), k = Math.max(steepNear(x - 3), steepNear(x), steepNear(x + 4)); return dir(-0.7 + 0.32 * k, 0.44 - 0.17 * k, 0.6 + 0.3 * k, tall ? 13 : 10); })(), KIT.h * (tall ? 0.42 : 0.45)];
-    const j = pointAt(joint()); if (step < LAST) return ['build', j.add(V3(1, 0.55, 0)), dir(0.5, 0.42, 1, tall ? 4.6 : 4.2), L.aim];
-    return ['ready', j.add(V3(0, 0.4, 0)), dir(-0.95, 0.62, 0.55, tall ? 7.6 : 6), L.aim];
-  }
+  const cam = { mode: '', look: V3(), off: V3(), x: 0, y: 0, dLook: V3(), dOff: V3(), dx: 0, dy: 0 };
   const steepNear = (x) => { const y = rise(x); return y <= 0 ? 0 : Math.min(1, y / 0.9) ** 2 * (3 - 2 * Math.min(1, y / 0.9)); }; // 坂では低く横から見て、傾きを見せる
-  function view(dt, now) {
-    const [mode, look, off, aim] = wish();
-    if (now) { cam.dLook.set(0, 0, 0); cam.dOff.set(0, 0, 0); cam.dAim = 0; } else if (mode !== cam.mode) { cam.dLook.subVectors(cam.look, look); cam.dOff.subVectors(cam.off, off); cam.dAim = cam.aim - aim; if (cam.dLook.length() > 30) cam.dLook.set(0, 0, 0); }
-    cam.mode = mode; const k = Math.exp(-dt * 3); cam.dLook.multiplyScalar(k); cam.dOff.multiplyScalar(k); cam.dAim *= k;
-    cam.look.addVectors(look, cam.dLook); cam.off.addVectors(off, cam.dOff); cam.aim = aim + cam.dAim;
-    camera.position.addVectors(cam.look, cam.off); camera.lookAt(cam.look); camera.setViewOffset(KIT.w, KIT.h, 0, KIT.h / 2 - cam.aim, KIT.w, KIT.h); camera.updateMatrixWorld();
+  const FX = V3(), FY = V3(), FP = V3();
+  // 渡した点がすべて枠に収まる、いちばん近いカメラを求める。列車が長いほど、自動で引く
+  function fit(mode, pts, x, y, z, R, min) {
+    const off = V3(x, y, z).normalize(), look = V3(), k = Math.tan((FOV * Math.PI) / 360) / (KIT.h / 2), tw = (R.w / 2) * k, tv = (R.h / 2) * k; let d = min;
+    FX.set(off.z, 0, -off.x).normalize(); FY.crossVectors(off, FX); for (const p of pts) look.addScaledVector(p, 1 / pts.length);
+    for (let i = 0; i < 6; i++) {
+      d = min; for (const p of pts) { FP.subVectors(p, look); d = Math.max(d, Math.abs(FP.dot(FX)) / tw + FP.dot(off), Math.abs(FP.dot(FY)) / tv + FP.dot(off)); }
+      let a = 9, b = -9, c = 9, e = -9; for (const p of pts) { FP.subVectors(p, look); const q = d - FP.dot(off), u = FP.dot(FX) / q, v = FP.dot(FY) / q; a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); e = Math.max(e, v); }
+      look.addScaledVector(FX, ((a + b) / 2) * d).addScaledVector(FY, ((c + e) / 2) * d); // 真ん中に寄せる
+    }
+    return [mode, look, off.multiplyScalar(d), R];
   }
-  const steady = () => cam.dLook.length() < 0.06 && cam.dOff.length() < 0.06 && Math.abs(cam.dAim) < 2;
+  function span(from, to, high) { const n = Math.max(2, Math.ceil((to - from) / 1.5)), pts = []; for (let i = 0; i <= n; i++) { const p = pointAt(from + ((to - from) * i) / n); pts.push(p.clone(), p.clone().add(V3(0, high, 0))); } return pts; }
+  function wish() {
+    const N = cars.length, long = Math.min(1, N / 8), tail = pos - N - 0.6;
+    if (scene === 'end') return fit('end', span(tail, pos + 1, 1.9), 0.4 - 0.15 * long, 0.42, 0.85, L.end, 6.5);
+    if (moving()) { const x = xAt(pos), k = Math.max(steepNear(x - 3), steepNear(x), steepNear(x + 4)); return fit('ride', span(tail, pos + 2.6, 1.5), (-0.7 + 0.32 * k) * (1 - long * 0.5), 0.46 - 0.12 * k, 0.6 + 0.3 * Math.max(k, long), L.ride, 9.5); }
+    const j = joint(); if (!yard) return fit('build', span(j + 0.35, j + 1.7, 1.3), 0.5, 0.42, 1, L.pick, 3.6);
+    return fit('ready', span(j - 0.6, pos + 0.7, 1.35), -0.62 + 0.3 * long, 0.5, 0.75, L.pick, 5);
+  }
+  function view(dt, now) {
+    const [mode, look, off, R] = wish();
+    if (now) { cam.dLook.set(0, 0, 0); cam.dOff.set(0, 0, 0); cam.dx = cam.dy = 0; } else if (mode !== cam.mode || Math.abs(cars.length - cam.n) > 0) { cam.dLook.subVectors(cam.look, look); cam.dOff.subVectors(cam.off, off); cam.dx = cam.x - R.x; cam.dy = cam.y - R.y; if (cam.dLook.length() > 30) cam.dLook.set(0, 0, 0); }
+    cam.mode = mode; cam.n = cars.length; const k = Math.exp(-dt * 3); cam.dLook.multiplyScalar(k); cam.dOff.multiplyScalar(k); cam.dx *= k; cam.dy *= k;
+    cam.look.addVectors(look, cam.dLook); cam.off.addVectors(off, cam.dOff); cam.x = R.x + cam.dx; cam.y = R.y + cam.dy;
+    camera.position.addVectors(cam.look, cam.off); camera.lookAt(cam.look); camera.setViewOffset(KIT.w, KIT.h, KIT.w / 2 - cam.x, KIT.h / 2 - cam.y, KIT.w, KIT.h); camera.updateMatrixWorld();
+  }
+  const steady = () => cam.dLook.length() < 0.1 && cam.dOff.length() < 0.15 && Math.hypot(cam.dx, cam.dy) < 2;
   const project = (p) => { X.copy(p).project(camera); return { x: (X.x + 1) / 2 * KIT.w, y: (1 - X.y) / 2 * KIT.h }; };
   const DEEP = 1.7; // 選ぶ部品や車両は、カメラのすぐ前に浮かべる
   const perPx = (d) => (2 * d * Math.tan((FOV * Math.PI) / 360)) / KIT.h;
@@ -74,33 +88,68 @@ const GAME = (() => {
   }
   function drop(o) { if (!o) return; world3.remove(o.obj); o.mesh.geometry.dispose(); }
   function fill(i) { // 空いた所に、ほかと違う種類の車両を出す
-    if (!bag.length) bag = KINDS.map((k) => ({ k, o: Math.random() })).sort((a, b) => a.o - b.o).map((b) => b.k);
-    const shown = tray.filter(Boolean), n = bag.findIndex((k) => !shown.some((c) => c.kind === k)), kind = n >= 0 ? bag.splice(n, 1)[0] : KINDS.find((k) => !shown.some((c) => c.kind === k)), colors = COLORS.filter((k) => !shown.some((c) => c.color === k)), color = colors[Math.floor(Math.random() * colors.length)];
+    const shown = tray.filter(Boolean), n = shown.filter((c) => COACH.includes(c.kind)).length, set = n === 0 ? COACH : n === shown.length && n > 1 ? FREIGHT : Math.random() < 0.5 ? COACH : FREIGHT; // 客車と貨車が、いつも両方ある
+    const id = set === COACH ? 'c' : 'f', free = (k) => !shown.some((c) => c.kind === k); if (!bags[id]?.some(free)) bags[id] = set.map((k) => ({ k, o: Math.random() })).sort((a, b) => a.o - b.o).map((b) => b.k);
+    const kind = bags[id].splice(bags[id].findIndex(free), 1)[0], colors = COLORS.filter((k) => !shown.some((c) => c.color === k)), color = colors[Math.floor(Math.random() * colors.length)];
     tray[i] = wrap(makeCar(kind, color), i, { kind, color });
   }
   function setGhost(mesh, where) { if (ghost) { world3.remove(ghost); ghost.geometry.dispose(); ghost = null; } if (!mesh) return; ghost = new THREE.Mesh(mesh.geometry.clone(), ghostMat); ghost.userData.c = partCenter(mesh); ghost.userData.where = where; world3.add(ghost); }
+  const clear = () => { tray.forEach(drop); tray = []; loose = null; grab = null; setGhost(null); };
   function offer() { // いまの段階で選べる3つを並べる
-    tray.forEach(drop); tray = []; loose = null; grab = null;
-    if (step < LAST) { phase = 'build'; for (let i = 0; i < 3; i++) tray.push(wrap(makePart(step, i, design[0]), i, { kind: i, color: ['#33a07a', '#e4572e', '#2e86ab'][i] })); setGhost(tray[1].mesh, 'loco'); }
-    else { phase = 'ready'; for (let i = 0; i < TUNING.choices; i++) fill(i); setGhost(makeCar('石炭', '#ffffff'), 'joint'); }
-    t = 0;
+    clear(); t = 0;
+    if (yard) { phase = 'ready'; if (full()) return; for (let i = 0; i < TUNING.choices; i++) fill(i); setGhost(makeCar('石炭', '#ffffff'), 'joint'); }
+    else if (step < LAST) { phase = 'build'; for (let i = 0; i < 3; i++) tray.push(wrap(makePart(step, i, design[0]), i, { kind: i, color: ['#33a07a', '#e4572e', '#2e86ab'][i] })); setGhost(tray[1].mesh, 'loco'); }
+    else phase = 'built';
+    save();
   }
-  function uncouple() { cars.forEach((c) => { world3.remove(c.obj); c.mesh.geometry.dispose(); }); cars = []; pos = joint() + 1; v = throttle = 0; press.clear(); scene = 'play'; }
-  function rebuild() { uncouple(); loco.parts.forEach((m) => { loco.remove(m); m.geometry.dispose(); }); loco.parts = []; design = []; step = 0; offer(); }
+  const addPart = (kind) => { const m = makePart(step, kind, design[0]); loco.add(m); loco.parts.push(m); design.push(kind); step++; };
+  const addCar = (kind, color, mesh = makeCar(kind, color)) => { const o = new THREE.Group(); mesh.position.set(0, 0, 0); o.add(mesh); world3.add(o); cars.push({ obj: o, mesh, kind, color }); };
+  const freeCar = (c) => { world3.remove(c.obj); c.mesh.geometry.dispose(); };
+  const calm = () => { v = throttle = 0; press.clear(); scene = 'play'; };
+  function toYard() { yard = true; calm(); pos = joint() + 1 + cars.length; offer(); } // 列車はそのまま、つなぐ場面へ
+  function rebuild() { cars.forEach(freeCar); cars = []; yard = false; calm(); pos = joint() + 1; loco.parts.forEach((m) => { loco.remove(m); m.geometry.dispose(); }); loco.parts = []; design = []; step = 0; offer(); }
+  // 最後に付けた物を1つ取り外す。車両がなければ、機関車の画面へ戻る
+  const canUndo = () => (phase === 'ready' || phase === 'build' || phase === 'built') && !grab && (yard || step > 0);
+  function undo() {
+    if (yard && !cars.length) { yard = false; offer(); return; }
+    phase = 'off'; t = 0; sound.steam(); KIT.sound(420, 0.22, 'triangle', 0.6);
+    if (yard) { const c = cars.pop(); from = { car: c, p: c.obj.position.clone(), pos }; } else from = { part: loco.parts[loco.parts.length - 1] };
+  }
+  function undone() { if (from.car) { pos = from.pos - 1; if (tray.some(Boolean)) { phase = 'ready'; t = 0; save(); } else offer(); } else offer(); }
+
+  /* --- 続きから。列車と場所を端末の中にだけ覚える --- */
+  const KEY = 'long-train-f';
+  function save() {
+    kept = clock; const mode = scene === 'end' ? 'end' : moving() ? 'ride' : yard ? 'yard' : 'loco';
+    try { localStorage.setItem(KEY, JSON.stringify({ design, cars: cars.map((c) => [c.kind, c.color]), here, mode, pos, start })); } catch { /* 覚えられない端末では、最初から */ }
+  }
+  function restore() {
+    let d; try { d = JSON.parse(localStorage.getItem(KEY)); } catch { return false; }
+    const list = d?.cars, all = [...FREIGHT, ...COACH]; if (!Array.isArray(d?.design) || !Array.isArray(list) || d.design.length > LAST || !d.design.every((k) => [0, 1, 2].includes(k)) || list.length > TUNING.rounds || !list.every((c) => all.includes(c?.[0]) && COLORS.includes(c[1])) || !Number.isInteger(d.here) || d.here < 0) return false;
+    here = d.here; const whole = d.design.length === LAST, mode = whole ? d.mode : 'loco'; d.design.forEach(addPart); if (mode !== 'loco') list.forEach((c) => addCar(...c));
+    yard = mode !== 'loco'; pos = joint() + 1 + cars.length;
+    if (mode === 'end') { pos = sAt(here * LEG + HALT); scene = 'end'; phase = 'stop'; t = 1; return true; }
+    goal = sAt((here + 1) * LEG + HALT);
+    if (mode === 'ride' && Number.isFinite(d.pos) && Number.isFinite(d.start) && d.pos >= d.start && d.pos < goal && d.start >= joint()) { pos = d.pos; start = d.start; phase = 'ride'; t = 0; lastPress = 9; return true; }
+    offer(); return true;
+  }
 
   /* --- 触れるもの --- */
   const box = (id, p, w = L.S, h = L.S) => ({ id, x: p.x - w / 2, y: p.y - h / 2, w, h });
   const inside = (r, x, y, m = 0) => x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m;
-  function pedals() { const { w, h } = KIT, m = L.S / 2 + (w > 400 ? 6 : 0), b = h - m; if (w > h) return [{ x: m, y: b }, { x: m + L.S, y: b }, { x: w - m, y: b }]; return [{ x: m, y: b }, w >= L.S * 3 + 12 ? { x: w / 2, y: b } : { x: m, y: b - L.S }, { x: w - m, y: b }]; }
-  const controls = () => ['ブレーキ', '汽笛', 'アクセル'].map((id, i) => box(id, pedals()[i]));
-  function ends() { const { w, h } = KIT, S = L.S, y = h - S / 2 - 10, wide = w >= S * 3 + 12, g = Math.min(S * 1.1, (w - 4) / 3); return [box('次の駅へ', wide ? { x: w / 2, y } : { x: w / 2, y: y - S }), box('つなぎ直す', { x: wide ? w / 2 - g : w / 2 - S / 2, y }), box('組み立て直す', { x: wide ? w / 2 + g : w / 2 + S / 2, y })]; }
-  const goalPoint = () => (phase === 'build' ? pointAt(joint()).add(V3(1, 0.55, 0)) : pointAt(joint()).add(V3(0, 0.4, 0)));
+  const pedals = () => [{ x: L.l + L.S / 2, y: L.yb }, { x: L.l + L.S * 1.5, y: L.yb }, { x: L.xr, y: L.yb }, { x: L.l + L.S / 2, y: Math.min(L.top + L.S / 2, L.yb - L.S) }];
+  const controls = () => ['ブレーキ', '汽笛', 'アクセル', '駅へ戻る'].map((id, i) => box(id, pedals()[i]));
+  const ends = () => ['つなぎ直す', '次の駅へ', '組み立て直す'].map((id, i) => box(id, { x: KIT.w / 2 + (i - 1) * L.S * 1.15, y: L.yb }));
+  const goalPoint = () => pointAt(joint()).add(yard ? V3(0, 0.4, 0) : V3(1, 0.55, 0));
+  const aim = () => { const p = project(goalPoint()), h = L.S / 2; return { x: Math.max(L.l + h, Math.min(L.xr - L.S, p.x)), y: Math.max(h, Math.min(L.low - h, p.y)) }; }; // 運ぶ先。画面からはみ出さない
   const settled = (c) => c && Math.hypot(c.x - L.slots[c.slot].x, c.y - L.slots[c.slot].y) < 2;
   function targets() {
     if (scene === 'end') return ends();
     if (phase === 'ride') return controls();
-    if ((phase !== 'ready' && phase !== 'build') || grab || !steady() || !tray.every(settled)) return [];
-    const list = full() ? [] : [...tray.map((c, i) => box((phase === 'build' ? '部品' : '車両') + (i + 1), c)), box('つなぐ場所', project(goalPoint()))];
+    if ((phase !== 'ready' && phase !== 'build' && phase !== 'built') || grab || !steady() || !tray.every(settled)) return [];
+    const list = !tray.length ? [] : [...tray.map((c, i) => box((phase === 'build' ? '部品' : '車両') + (i + 1), c)), box('つなぐ場所', aim())];
+    if (canUndo()) list.push(box('取り外す', L.undo));
+    if (phase === 'built') list.push(box('貨車へ', L.go));
     if (canGo()) list.push(box('出発', L.go));
     return list;
   }
@@ -111,14 +160,15 @@ const GAME = (() => {
     const m = loose.mesh, p = project(loose.obj.position), n = from.build ? step : cars.length; m.castShadow = m.receiveShadow = true;
     world3.remove(loose.obj); tray[loose.slot] = null; hole = loose.slot;
     if (from.build) { m.position.set(0, 0, 0); loco.add(m); loco.parts.push(m); design.push(loose.kind); step++; tray.forEach(drop); tray = []; setGhost(null); }
-    else { const o = new THREE.Group(); m.position.set(0, 0, 0); o.add(m); world3.add(o); cars.push({ obj: o, mesh: m, kind: loose.kind }); }
+    else addCar(loose.kind, loose.color, m);
+    save();
     sparkle(p, loose.color); sound.clank(); KIT.sound(330 * Math.pow(2, [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19][n % 12] / 12), 0.35, 'triangle', 1.02);
     if (navigator.vibrate) navigator.vibrate(25);
     loose = null; phase = 'clank'; t = 0; shock = 0;
   }
   function puff(big) { X.set(0.33, 1.32, 0).applyMatrix4(loco.matrixWorld); if (inTunnel(X.x)) return; puffs.push({ p: X.clone(), t: 0, big, w: Math.random() - 0.5 }); if (puffs.length > PUFFS) puffs.shift(); }
   function toot() { tooted = 0; hornAt = clock; sound.hornOn(); }
-  function depart() { start = pos; goal = sAt((here + 1) * LEG + HALT); tray.forEach(drop); tray = []; phase = 'ride'; t = 0; v = 0; throttle = 0; lastPress = 9; press.clear(); setGhost(null); world.gates.forEach((g) => { g.down = g.go = 0; }); toot(); }
+  function depart() { start = pos; goal = sAt((here + 1) * LEG + HALT); tray.forEach(drop); tray = []; phase = 'ride'; t = 0; v = 0; throttle = 0; lastPress = 9; press.clear(); setGhost(null); world.gates.forEach((g) => { g.down = g.go = 0; }); toot(); save(); }
 
   /* --- 運転。アクセルは押している間だけ効き、坂では重さで引かれる --- */
   const slopeAt = (s) => (rise(xAt(s + 0.3)) - rise(xAt(s - 0.3))) / 0.6;
@@ -143,7 +193,7 @@ const GAME = (() => {
     const tail = xAt(pos - cars.length - 1); let ring = false;
     for (const g of world.gates) { const r = near(g.x, x), shut = x > r - 8 && tail < r + 0.8; g.down = Math.max(0, Math.min(1, g.down + (shut ? 1.4 : -1.4) * dt)); if (tail > r + 0.8 && g.down === 0) g.go += dt; ring ||= shut; }
     if (ring && clock >= bellAt) { sound.bell(); bellAt = clock + 0.45; }
-    if (goal - pos < 0.004) { v = throttle = 0; here++; scene = 'end'; t = 0; KIT.log.finished++; sound.steam(); KIT.sound(523, 0.7, 'sine', 1.01); }
+    if (goal - pos < 0.004) { v = throttle = 0; here++; scene = 'end'; t = 0; KIT.log.finished++; save(); sound.steam(); KIT.sound(523, 0.7, 'sine', 1.01); }
   }
 
   const ease = (u) => u * u * (3 - 2 * u), TILT = new THREE.Quaternion(), EU = new THREE.Euler(), ONE = new THREE.Quaternion();
@@ -164,14 +214,17 @@ const GAME = (() => {
     while (puffs.length && puffs[0].t > 1.5) puffs.shift();
     for (const c of tray) { if (!c) continue; c.born += dt; if (c === loose) continue; const p = L.slots[c.slot], k = Math.min(1, dt * 14); c.x += (p.x - c.x) * k; c.y += (p.y - c.y) * k; } // 離すと元の場所へ戻る
     if (scene === 'end') return;
-    if (phase === 'snap') { if (t >= TUNING.snapTime) clank(); }
+    if (moving() && clock - kept > 0.5) save();
+    if (undoId !== null && phase === 'ready' && yard && cars.length && t > 0.12) undo(); // 押し続けると、続けて外れる
+    if (phase === 'off') { if (from.car && t > 0.2) pos = from.pos - ease(Math.min(1, (t - 0.2) / 0.3)); if (t >= (from.car ? 0.5 : 0.3)) { if (from.car) freeCar(from.car); else { loco.remove(from.part); from.part.geometry.dispose(); loco.parts.pop(); design.pop(); step--; } undone(); } }
+    else if (phase === 'snap') { if (t >= TUNING.snapTime) clank(); }
     else if (phase === 'clank') {
       if (t < (from.build ? 0.55 : TUNING.clankTime)) return;
-      if (!from.build) { phase = 'go'; t = 0; from.pos = pos; from.n = 0; } else { offer(); if (step === LAST) toot(); }
+      if (!from.build) { phase = 'go'; t = 0; from.pos = pos; from.n = 0; } else { offer(); if (phase === 'built') toot(); }
     } else if (phase === 'go') {
       const u = Math.min(1, t / TUNING.goTime); pos = from.pos + ease(u);
       if (Math.floor(u * 3) >= from.n && from.n < 3) { sound.chuff(0.6, from.n === 0, false); puff(1); from.n++; }
-      if (u >= 1) { pos = from.pos + 1; phase = 'ready'; t = 0; if (full()) { tray.forEach(drop); tray = []; setGhost(null); } else { fill(hole); KIT.sound(660, 0.08, 'sine', 1.3); } }
+      if (u >= 1) { pos = from.pos + 1; phase = 'ready'; t = 0; if (full()) { tray.forEach(drop); tray = []; setGhost(null); } else { fill(hole); KIT.sound(660, 0.08, 'sine', 1.3); } save(); }
     } else if (moving()) drive(dt);
   }
 
@@ -179,14 +232,15 @@ const GAME = (() => {
   function render(dt) {
     const jolt = (i) => { const q = shock - i * 0.035; return q > 0 && q < 0.3 ? Math.sin((q / 0.3) * Math.PI) * 0.09 : 0; }, N = cars.length; // つないだ衝撃が、後ろから前へ伝わる
     const shake = (s) => (moving() ? Math.abs(Math.sin(s * 4.2)) * 0.006 * Math.min(3, Math.abs(v)) : 0);
-    seat(loco, pos + jolt(N), shake(pos)); loco.spin(pos / 0.135); if (step < LAST && phase === 'clank') loco.position.y += Math.sin(Math.min(1, t / 0.3) * Math.PI) * 0.06; loco.updateMatrixWorld();
+    seat(loco, pos + jolt(N), shake(pos)); loco.spin(pos / 0.135); if (!yard && phase === 'clank') loco.position.y += Math.sin(Math.min(1, t / 0.3) * Math.PI) * 0.06; loco.updateMatrixWorld();
     cars.forEach((c, i) => seat(c.obj, pos - i - 1 + jolt(N - 1 - i), shake(pos - i)));
+    if (phase === 'off') { const u = Math.min(1, t / 0.3), k = Math.max(0.001, 1 - u * u); if (from.car) { from.car.obj.position.copy(from.p).add(V3(-u * 0.9, u * 0.9, u * 0.5)); from.car.obj.scale.setScalar(k); } else { from.part.position.y = u * 0.8; from.part.scale.setScalar(k); } } // 浮き上がって消える
     view(dt); world.update(cam.look.x, dt, clock, tooted, !world3.userData.ready); world3.userData.ready = true;
     sun.target.position.copy(cam.look); sun.position.copy(cam.look).add(V3(7, 15, 9)); sun.target.updateMatrixWorld();
     // 選ぶ物は、カメラの前に浮かべて少し回す
-    const choose = (phase === 'ready' || phase === 'build' || phase === 'snap' || phase === 'clank' || phase === 'go') && scene === 'play' && tray.some(Boolean), w = perPx(DEEP), idle = (phase === 'ready' || phase === 'build') && !grab && KIT.idle > TUNING.hintAfter;
+    const choose = (phase === 'ready' || phase === 'build' || phase === 'snap' || phase === 'clank' || phase === 'go' || phase === 'off') && scene === 'play' && tray.some(Boolean), w = perPx(DEEP), idle = (phase === 'ready' || phase === 'build') && !grab && KIT.idle > TUNING.hintAfter;
     panel.visible = choose; if (choose) { float(panel, L.panel.x, L.panel.y, DEEP + 0.4); panel.quaternion.copy(camera.quaternion); panel.scale.setScalar(perPx(DEEP + 0.4)); }
-    const dest = choose || phase === 'snap' ? project(goalPoint()) : null, pick = Math.floor(clock / 2.4) % 3;
+    const dest = choose || phase === 'snap' ? aim() : null, pick = Math.floor(clock / 2.4) % 3;
     for (const c of tray) {
       if (!c) continue; const held = c === loose;
       if (held && phase === 'snap') { // 目的の場所へ、まっすぐ吸いつく
@@ -209,6 +263,8 @@ const GAME = (() => {
   const tri = (g, x, s) => { g.beginPath(); g.moveTo(x - s * 0.5, -s * 0.75); g.lineTo(x + s * 0.7, 0); g.lineTo(x - s * 0.5, s * 0.75); g.closePath(); g.fill(); g.stroke(); };
   const ICON = {
     play: (g) => tri(g, 0.02, 0.5), fast: (g) => { tri(g, -0.26, 0.36); tri(g, 0.24, 0.36); },
+    undo: (g) => { g.lineWidth = 0.15; g.beginPath(); g.arc(0.02, 0.06, 0.34, -2.5, 2.2); g.stroke(); g.beginPath(); g.moveTo(-0.56, -0.02); g.lineTo(-0.42, -0.42); g.lineTo(-0.08, -0.16); g.closePath(); g.fill(); }, // 戻る矢印
+    station: (g) => { g.beginPath(); g.moveTo(-0.5, -0.04); g.lineTo(0, -0.46); g.lineTo(0.5, -0.04); g.closePath(); g.fill(); g.stroke(); g.fillRect(-0.34, 0, 0.24, 0.42); g.fillRect(0.1, 0, 0.24, 0.42); g.fillRect(-0.34, 0, 0.68, 0.16); }, // 駅
     pause: (g) => { for (const x of [-0.2, 0.2]) { g.beginPath(); g.roundRect(x - 0.11, -0.38, 0.22, 0.76, 0.06); g.fill(); } },
     horn: (g) => { g.beginPath(); g.moveTo(-0.5, -0.12); g.lineTo(-0.28, -0.12); g.lineTo(0.04, -0.36); g.lineTo(0.04, 0.36); g.lineTo(-0.28, 0.12); g.lineTo(-0.5, 0.12); g.closePath(); g.fill(); g.stroke(); for (const r of [0.24, 0.46]) { g.beginPath(); g.arc(0.08, 0, r, -0.7, 0.7); g.stroke(); } },
     cars: (g) => { for (const x of [-0.31, 0.31]) { g.beginPath(); g.roundRect(x - 0.25, -0.26, 0.5, 0.36, 0.06); g.fill(); for (const o of [-0.13, 0.13]) { g.beginPath(); g.arc(x + o, 0.23, 0.09, 0, 7); g.fill(); } } g.lineWidth = 0.08; g.beginPath(); g.moveTo(-0.1, 0.02); g.lineTo(0.1, 0.02); g.stroke(); }, // 連なった車両
@@ -217,27 +273,34 @@ const GAME = (() => {
   function draw() {
     const now = performance.now(), dt = Math.min(0.05, (now - (draw.last || now)) / 1000); draw.last = now; tune(); render(dt);
     const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 }), S = L.S, idle = KIT.idle > TUNING.hintAfter;
-    if (scene === 'end') { const [a, b, c] = ends().map(mid); button(a, S * 0.42, '#3a9d5d', false, ICON.play); button(b, S * 0.36, '#2e86ab', false, ICON.cars); button(c, S * 0.36, '#8264a8', false, ICON.wrench); return; }
-    if (phase === 'ride') { const held = new Set(press.values()), c = pedals(), call = !held.has('アクセル') && (v < -0.05 || (idle && v < 0.1)) ? 1 + Math.sin(clock * 9) * 0.08 : 1; button(c[0], S * 0.38, '#d64933', held.has('ブレーキ'), ICON.pause); button(c[1], S * 0.38, '#e39a12', held.has('汽笛'), ICON.horn); button(c[2], S * 0.4 * call, '#3a9d5d', held.has('アクセル'), ICON.fast); return; }
-    if (step === LAST && cars.length && !moving()) { KIT.g.globalAlpha = phase === 'ready' ? 1 : 0.55; button(L.go, S * (full() ? 0.44 + Math.sin(clock * 6) * 0.03 : 0.37), '#3a9d5d', false, ICON.play); KIT.g.globalAlpha = 1; }
+    if (scene === 'end') { const [b, a, c] = ends().map(mid); button(a, S * 0.42, '#3a9d5d', false, ICON.play); button(b, S * 0.36, '#2e86ab', false, ICON.cars); button(c, S * 0.36, '#8264a8', false, ICON.wrench); return; }
+    if (phase === 'ride') { const held = new Set(press.values()), c = pedals(), call = !held.has('アクセル') && (v < -0.05 || (idle && v < 0.1)) ? 1 + Math.sin(clock * 9) * 0.08 : 1; button(c[0], S * 0.38, '#d64933', held.has('ブレーキ'), ICON.pause); button(c[1], S * 0.38, '#e39a12', held.has('汽笛'), ICON.horn); button(c[2], S * 0.4 * call, '#3a9d5d', held.has('アクセル'), ICON.fast); KIT.g.globalAlpha = 0.85; button(c[3], S * 0.29, '#2e86ab', false, ICON.station); KIT.g.globalAlpha = 1; return; }
+    if (moving()) return;
+    if (yard || (step > 0 && phase !== 'off') || (phase === 'off' && step > 1)) { KIT.g.globalAlpha = canUndo() ? 1 : 0.55; button(L.undo, S * 0.32, yard && !cars.length ? '#8264a8' : '#e07a2f', undoId !== null, yard && !cars.length ? ICON.wrench : ICON.undo); KIT.g.globalAlpha = 1; }
+    if (phase === 'built') button(L.go, S * (0.42 + Math.sin(clock * 6) * 0.03), '#3a9d5d', false, ICON.cars);
+    if (yard && cars.length) { KIT.g.globalAlpha = phase === 'ready' ? 1 : 0.55; button(L.go, S * (full() ? 0.44 + Math.sin(clock * 6) * 0.03 : 0.37), '#3a9d5d', false, ICON.play); KIT.g.globalAlpha = 1; }
   }
-  document.addEventListener('visibilitychange', () => { press.clear(); if (document.hidden) { sound.hornOff(); hornAt = -9; } slow = []; }); // 離れている間に指が離れても、押しっぱなしにしない
+  document.addEventListener('visibilitychange', () => { press.clear(); undoId = null; if (document.hidden) { save(); sound.hornOff(); hornAt = -9; } slow = []; }); // 離れている間に指が離れても、押しっぱなしにしない
 
+  window.addEventListener('pagehide', save);
   return {
-    layout() { measure(); if (!pos) { pos = joint() + 1; view(0, true); offer(); } else for (const c of tray) if (c && c !== loose) Object.assign(c, L.slots[c.slot]); },
+    layout() { measure(); if (!pos) { pos = joint() + 1; view(0, true); if (!restore()) offer(); view(0, true); } else for (const c of tray) if (c && c !== loose) Object.assign(c, L.slots[c.slot]); },
     down(x, y, id) {
       if (scene === 'end') {
         const hit = t < 1 ? null : ends().find((r) => inside(r, x, y)); if (!hit) return false; // 終わった直後の連打で始まらないように
         scene = 'play'; KIT.log.replays++; KIT.react(x, y, '#ffd166', 12); KIT.sound(523, 0.2);
-        if (hit.id === '次の駅へ') depart(); else if (hit.id === 'つなぎ直す') { uncouple(); offer(); } else rebuild();
+        if (hit.id === '次の駅へ') depart(); else if (hit.id === 'つなぎ直す') toYard(); else rebuild();
         return true;
       }
       if (phase === 'ride') {
         const hit = controls().find((r) => inside(r, x, y)); if (!hit) return false;
+        if (hit.id === '駅へ戻る') { KIT.react(x, y, '#9fd0ea', 12); sound.steam(); toYard(); return true; }
         press.set(id, hit.id); KIT.react(x, y, { 汽笛: '#ffd166', アクセル: '#8fe0a8', ブレーキ: '#ff9d8a' }[hit.id], 8);
         if (hit.id === '汽笛') toot(); if (hit.id === 'アクセル') lastPress = 0; if (hit.id === 'ブレーキ') { if (Math.abs(v) > 0.5) sound.squeal(Math.abs(v)); else sound.steam(); }
         return true;
       }
+      if (canUndo() && inside(box('', L.undo), x, y)) { KIT.react(x, y, '#ffb27a', 10); if (yard && cars.length) undoId = id; undo(); return true; }
+      if (phase === 'built' && inside(box('', L.go), x, y)) { KIT.react(x, y, '#3a9d5d', 14); KIT.sound(523, 0.2); toYard(); return true; }
       if ((phase !== 'ready' && phase !== 'build') || grab) return false;
       if (canGo() && inside(box('', L.go), x, y)) { KIT.react(x, y, '#3a9d5d', 14); depart(); return true; }
       if (full()) return false;
@@ -246,20 +309,20 @@ const GAME = (() => {
     },
     move(x, y, id) {
       if (press.size) KIT.idle = 0; if (!grab || grab.id !== id) return;
-      KIT.idle = 0; loose.x = x + grab.dx; loose.y = y + grab.dy; const d = project(goalPoint());
+      KIT.idle = 0; loose.x = x + grab.dx; loose.y = y + grab.dy; const d = aim();
       if (Math.hypot(loose.x - d.x, loose.y - d.y) < 95 * TUNING.magnet) couple(); // 近づくだけで吸いつく
     },
     up(x, y, id) {
-      press.delete(id); if (!grab || grab.id !== id) return; grab = null;
+      press.delete(id); if (undoId === id) undoId = null; if (!grab || grab.id !== id) return; grab = null;
       const o = L.slots[loose.slot], top = Math.min(...L.slots.map((p) => p.y)) - L.S / 2;
       if (loose.y < top + 10 && Math.hypot(loose.x - o.x, loose.y - o.y) > 40) couple(); else loose = null; // 景色の上で離せば、どこでもつながる
     },
     update, draw, targets,
     hint() {
       const tap = (p) => ({ type: 'tap', x: p.x, y: p.y }); if (scene === 'end') return tap({ x: ends()[0].x + L.S / 2, y: ends()[0].y + L.S / 2 });
-      if (phase === 'ride') return tap(pedals()[2]); if (!targets().length) return null; if (full() || cars.length >= 4) return tap(L.go);
-      const d = project(goalPoint()), c = tray[(step + cars.length) % 3]; return { type: 'drag', from: { x: c.x, y: c.y }, to: { x: d.x, y: d.y } };
+      if (phase === 'ride') return tap(pedals()[2]); if (!targets().length) return null; if (phase === 'built' || full() || cars.length >= 4) return tap(L.go);
+      const d = aim(), c = tray[(step + cars.length) % 3]; return { type: 'drag', from: { x: c.x, y: c.y }, to: { x: d.x, y: d.y } };
     },
-    state: () => ({ scene, phase, step, round: step + cars.length, cars: cars.length, speed: v, throttle, here, x: xAt(pos), left: goal - pos, level, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
+    state: () => ({ scene, phase, yard, step, round: step + cars.length, cars: cars.length, speed: v, throttle, here, x: xAt(pos), left: goal - pos, level, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
   };
 })();

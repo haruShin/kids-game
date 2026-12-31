@@ -4,7 +4,7 @@ import { Geo } from './geo.js';
 
 const shade = (c, f) => '#' + new THREE.Color(c).multiplyScalar(f).getHexString();
 export const COLORS = ['#e4572e', '#2e86ab', '#f3a712', '#8e5ea2', '#d1495b', '#3f9a6b', '#e07a2f'];
-export const KINDS = ['客車', '石炭', '果物', 'タンク', '丸太', '玉'];
+export const FREIGHT = ['石炭', '果物', 'タンク', '丸太', '玉'], COACH = ['客車', '特急', '二階建て', '展望車', '寝台車']; // 荷物を運ぶ車両と、人が乗る車両
 const GOLD = '#f2c14e', IRON = '#2f3a42';
 
 function wheels(g, xs, dia, z = 0.19) { for (const x of xs) for (const o of [-1, 1]) { g.tubeZ('#2b2b2b', x, 0.13 + dia / 2, o * z, 0.05, dia); g.tubeZ('#8b949b', x, 0.13 + dia / 2, o * (z + 0.022), 0.02, dia * 0.6); g.tubeZ('#444c52', x, 0.13 + dia / 2, o * (z + 0.03), 0.02, dia * 0.24); } }
@@ -17,6 +17,23 @@ export function makeCar(kind, color) {
     for (let i = 0; i < 4; i++) for (const o of [-1, 1]) g.box('#ffffff', -0.3 + i * 0.2, 0.65, o * 0.225, 0.16, 0.2, 0.03).box('#6fbfe0', -0.3 + i * 0.2, 0.65, o * 0.235, 0.12, 0.16, 0.03);
     for (const e of [-1, 1]) g.box('#6fbfe0', e * 0.43, 0.65, 0, 0.02, 0.16, 0.24);
     g.put('half', '#e9e2cf', 0, 0.77, 0, 0.56, 0.94, 0.3, 0, 0, Math.PI / 2); return g.mesh();
+  }
+  const panes = (n, y, w, h, frame, glass) => { const p = 0.8 / n; for (let i = 0; i < n; i++) for (const o of [-1, 1]) { const x = (i - (n - 1) / 2) * p; if (frame) g.box(frame, x, y, o * 0.232, w + 0.04, h + 0.04, 0.02); g.box(glass, x, y, o * 0.24, w, h, 0.02); } };
+  if (kind === '特急') { // 白い車体に、色の帯と、つながった窓
+    g.box('#f7f9fb', 0, 0.56, 0, 0.92, 0.4, 0.46); g.box(color, 0, 0.45, 0, 0.93, 0.08, 0.47); g.box(shade(color, 0.7), 0, 0.38, 0, 0.93, 0.03, 0.47); g.box('#24384a', 0, 0.65, 0, 0.8, 0.15, 0.475); panes(5, 0.65, 0.11, 0.11, null, '#8fd6f2');
+    for (const e of [-1, 1]) g.box('#24384a', e * 0.455, 0.62, 0, 0.02, 0.2, 0.26); g.put('half', color, 0, 0.76, 0, 0.46, 0.92, 0.2, 0, 0, Math.PI / 2); return g.mesh();
+  }
+  if (kind === '二階建て') {
+    g.box(color, 0, 0.7, 0, 0.88, 0.7, 0.46); g.box('#fff3d6', 0, 0.71, 0, 0.89, 0.07, 0.47); g.box(shade(color, 0.7), 0, 0.37, 0, 0.89, 0.04, 0.47); panes(4, 0.55, 0.13, 0.16, '#ffffff', '#6fbfe0'); panes(4, 0.88, 0.13, 0.16, '#ffffff', '#6fbfe0');
+    g.box('#e9e2cf', 0, 1.07, 0, 0.92, 0.06, 0.5); for (const x of [-0.2, 0.2]) g.box('#cfc6b0', x, 1.11, 0, 0.2, 0.05, 0.24); return g.mesh();
+  }
+  if (kind === '展望車') { // 上半分がガラスの丸い屋根
+    g.box(color, 0, 0.5, 0, 0.88, 0.3, 0.46); g.box(GOLD, 0, 0.66, 0, 0.9, 0.04, 0.48); g.box('#ffffff', 0, 0.44, 0, 0.89, 0.05, 0.47); g.put('half', '#a5e0f7', 0, 0.67, 0, 0.46, 0.84, 0.66, 0, 0, Math.PI / 2);
+    for (const x of [-0.42, -0.14, 0.14, 0.42]) g.put('half', '#ffffff', x, 0.67, 0, 0.48, 0.035, 0.7, 0, 0, Math.PI / 2); g.box('#ffffff', 0, 1.01, 0, 0.86, 0.03, 0.04); return g.mesh();
+  }
+  if (kind === '寝台車') { // 夜の色に、金の線と、あかりのついた窓
+    g.box('#27407a', 0, 0.58, 0, 0.88, 0.44, 0.46); for (const y of [0.42, 0.76]) g.box(GOLD, 0, y, 0, 0.89, 0.03, 0.47); panes(3, 0.59, 0.17, 0.18, GOLD, '#ffe9a0'); for (const e of [-1, 1]) g.box('#ffe9a0', e * 0.44, 0.6, 0, 0.02, 0.18, 0.2);
+    g.put('half', color, 0, 0.8, 0, 0.56, 0.94, 0.28, 0, 0, Math.PI / 2); return g.mesh();
   }
   if (kind === 'タンク') { g.box(color, 0, 0.39, 0, 0.88, 0.07, 0.42); g.tubeX('#e3eaee', 0, 0.62, 0, 0.72, 0.42); for (const e of [-1, 1]) g.put('ball', '#d3dce1', e * 0.36, 0.62, 0, 0.14, 0.42, 0.42); for (const x of [-0.2, 0.2]) g.tubeX(color, x, 0.62, 0, 0.05, 0.44); g.put('tube', color, 0, 0.86, 0, 0.17, 0.12, 0.17); g.put('tube', shade(color, 0.75), 0, 0.93, 0, 0.21, 0.03, 0.21); return g.mesh(); }
   if (kind === '丸太') {
