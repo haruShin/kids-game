@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>ゲーム</title>
+<title>ながーいれっしゃ</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #fdf3dc; overscroll-behavior: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
@@ -18,11 +18,16 @@
 'use strict';
 /* ========== TUNING: 調整する数値。テスト後の修正は、まずここだけで試す ========== */
 const TUNING = {
-  age: 3,            // 対象年齢（いちばん下）。触れる範囲の大きさが決まる
-  rounds: 5,         // 何回で終わるか
+  age: 4,            // 対象年齢（いちばん下）。触れる範囲の大きさが決まる
+  rounds: 10,        // 何両つなぐと完成か
+  magnet: 0.8,       // どれだけ近づくと吸いつくか（車両1両ぶん=1）
+  snapTime: 0.1,     // 吸いつく秒数
+  clankTime: 0.3,    // 衝撃が伝わるのを見せる秒数
+  goTime: 0.7,       // 1両ぶん進む秒数
+  rideTime: 7,       // 完成後に走る秒数
+  laps: 1.5,         // 完成後に何周するか
   hintAfter: 5,      // 何秒触られなければ誘うか
   volume: 0.25,      // 音の大きさ（0〜1）
-  hopTime: 0.5,      // 次の場所へ跳ねる秒数
 };
 
 /* ========== KIT: 共通の土台。原則さわらない ========== */
@@ -106,73 +111,231 @@ const KIT = (() => {
   return k;
 })();
 
-/* ========== GAME: ゲームごとに書き換える。下は「玉に触ると跳ねて逃げる」見本 ========== */
+/* ========== GAME: 車両を引っぱって列車の後ろにつなぐ ========== */
 const GAME = (() => {
-  const COLORS = ['#e4572e', '#2e86ab', '#f3a712', '#5b8e3e', '#8e5ea2'];
-  let scene = 'play', round = 0, t = 0, moving = 0;
-  // 位置は画面に対する割合で持つ。向きが変わっても並べ直せる
-  let at = { x: 0.5, y: 0.5 }, from = at;
-  const size = () => Math.max(KIT.minTarget, Math.min(KIT.w, KIT.h) * 0.34);
-  const px = (p) => { const m = size() / 2 + 24; return { x: m + p.x * (KIT.w - m * 2), y: m + p.y * (KIT.h - m * 2) }; };
+  const COLORS = ['#e4572e', '#2e86ab', '#f3a712', '#8e5ea2', '#d1495b', '#3d7ea6', '#e07a2f'];
+  const KINDS = ['客車', '石炭', '果物', 'タンク', '丸太', '玉'];
+  // phase: ready=つなぐ車両を待つ / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=完成して走る
+  let scene = 'play', phase = 'ready', t = 0, clock = 0, chuffAt = 0;
+  let cars = [], loose = null, grab = null, head = 0, from = null, shock = 9, puffs = [], bag = [];
+  let M = null; // 画面サイズから決まる寸法
 
-  function hop() {
-    from = at;
-    do { at = { x: Math.random(), y: Math.random() }; } while (Math.hypot(at.x - from.x, at.y - from.y) < 0.4);
-    moving = TUNING.hopTime;
+  /* --- 線路。画面をぐるっと回る角丸の輪。s=0 が「つなぐ場所」 --- */
+  function measure() {
+    const w = KIT.w, h = KIT.h, small = Math.min(w, h);
+    const inset = Math.max(68, small * 0.12), W = w - inset * 2, H = h - inset * 2, r = Math.min(W, H) * 0.28;
+    const L = 2 * (W + H) - 8 * r + 2 * Math.PI * r;
+    const pitch = Math.min(L / (TUNING.rounds + 2.4), small * 0.3);
+    const len = pitch * 0.86, wid = pitch * 0.42;
+    const bw = Math.max(KIT.minTarget, pitch * 1.1), bh = Math.max(KIT.minTarget, wid * 1.6);
+    const mx = Math.max(bw / 2, inset + wid / 2 + len / 2 + 6), my = Math.max(bh / 2, inset + wid + 10);
+    M = { inset, W, H, r, L, pitch, len, wid, bw, bh, area: { x: mx, y: my, w: Math.max(0, w - mx * 2), h: Math.max(0, h - inset - bh - my) } };
   }
+  function rail(s) {
+    const { inset: m, W, H, r, L } = M, q = Math.PI / 2 * r;
+    s = ((s % L) + L) % L;
+    const line = [[m + r, m + H, 0, W - 2 * r], [m + W, m + H - r, -1, H - 2 * r], [m + W - r, m, -2, W - 2 * r], [m, m + r, -3, H - 2 * r]];
+    for (const [x, y, k, d] of line) {
+      const a = k * Math.PI / 2, c = Math.cos(a), n = Math.sin(a);
+      if (s <= d) return { x: x + c * s, y: y + n * s, a };
+      s -= d;
+      if (s <= q) { // 左へ曲がる角
+        const b = s / r, ex = x + c * d + n * r, ey = y + n * d - c * r;
+        return { x: ex - Math.sin(a - b) * r, y: ey + Math.cos(a - b) * r, a: a - b };
+      }
+      s -= q;
+    }
+    return { x: m + r, y: m + H, a: 0 };
+  }
+  const place = (s) => { // 車輪2点が線路に乗るように置く
+    const d = M.len * 0.3, p = rail(s + d), q = rail(s - d);
+    return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, a: Math.atan2(p.y - q.y, p.x - q.x) };
+  };
+  const home = (n) => (n + 1) * M.pitch; // n両つないだときの機関車の位置
+  const headPos = () => home(cars.length) + head * M.pitch;
+  const spot = () => ({ x: M.area.x + loose.u * M.area.w, y: M.area.y + loose.v * M.area.h });
+
+  function spawn(first) {
+    if (!bag.length) bag = KINDS.map((k) => ({ k, o: Math.random() })).sort((a, b) => a.o - b.o).map((b) => b.k);
+    loose = { kind: bag.pop(), color: COLORS[(cars.length + 1) % COLORS.length], u: first ? 0.5 : Math.random(), v: first ? 0.6 : Math.random(), born: 0 };
+    Object.assign(loose, spot());
+  }
+  function reset() { cars = []; head = 0; phase = 'ready'; t = 0; grab = null; shock = 9; spawn(true); }
+
+  const settled = () => loose && Math.hypot(loose.x - spot().x, loose.y - spot().y) < 2;
+  const box = (id, x, y, w, h) => ({ id, x: x - w / 2, y: y - h / 2, w, h });
+  const endSize = () => Math.max(KIT.minTarget, M.pitch * 1.1);
   function targets() {
-    if (moving > 0) return [];
-    const p = scene === 'end' ? { x: KIT.w / 2, y: KIT.h / 2 } : px(at), s = size();
-    return [{ id: scene === 'end' ? 'もう一回' : '玉', x: p.x - s / 2, y: p.y - s / 2, w: s, h: s }];
+    if (scene === 'end') return [box('もう一回', KIT.w / 2, KIT.h / 2, endSize(), endSize())];
+    if (phase !== 'ready' || !loose || grab !== null || !settled()) return [];
+    const d = rail(0);
+    return [box('車両', loose.x, loose.y, M.bw, M.bh), box('つなぐ場所', d.x, d.y, M.bw, M.bh)];
   }
+  const inside = (r, x, y, m = 0) => x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m;
+
+  function couple() {
+    grab = null; phase = 'snap'; t = 0; from = { x: loose.x, y: loose.y };
+  }
+  function clank() {
+    const p = rail(0), n = cars.length;
+    cars.push(loose); head = -1; loose = null; phase = 'clank'; t = 0; shock = 0;
+    KIT.react(p.x + M.len / 2, p.y, '#fff3b0', 16); KIT.react(p.x + M.len / 2, p.y, cars[n].color, 8);
+    KIT.sound(150, 0.16, 'square', 0.5);
+    KIT.sound(330 * Math.pow(2, [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19][n % 12] / 12), 0.35, 'triangle', 1.02);
+    if (navigator.vibrate) navigator.vibrate(25);
+  }
+  function whistle() { KIT.sound(622, 0.5, 'triangle', 1.01); KIT.sound(784, 0.5, 'triangle', 1.01); }
+  function chuff(s) {
+    KIT.sound(110, 0.09, 'sawtooth', 0.6);
+    const p = place(s), c = M.len * 0.26;
+    puffs.push({ x: p.x + Math.cos(p.a) * c, y: p.y + Math.sin(p.a) * c, t: 0 });
+    if (puffs.length > 30) puffs.shift();
+  }
+  const ease = (u) => u * u * (3 - 2 * u);
+
+  function update(dt) {
+    t += dt; clock += dt; shock += dt;
+    puffs = puffs.filter((p) => (p.t += dt) < 1.1);
+    if (scene === 'end') return;
+    if (loose) {
+      loose.born += dt;
+      if (phase === 'ready' && grab === null) { // 離した所か、近くの広い所へ落ち着く
+        const p = spot(), k = Math.min(1, dt * 14);
+        loose.x += (p.x - loose.x) * k; loose.y += (p.y - loose.y) * k;
+      }
+    }
+    if (phase === 'snap') {
+      const u = Math.min(1, t / TUNING.snapTime), p = rail(0);
+      loose.x = from.x + (p.x - from.x) * u * u; loose.y = from.y + (p.y - from.y) * u * u;
+      if (u >= 1) clank();
+    } else if (phase === 'clank') {
+      if (t < TUNING.clankTime) return;
+      t = 0; chuffAt = 0;
+      if (cars.length >= TUNING.rounds) { phase = 'ride'; whistle(); } else phase = 'go';
+    } else if (phase === 'go') {
+      const u = Math.min(1, t / TUNING.goTime);
+      head = -1 + ease(u);
+      if (t >= chuffAt) { chuff(headPos()); chuffAt += TUNING.goTime / 3; }
+      if (u >= 1) { head = 0; phase = 'ready'; t = 0; spawn(false); KIT.sound(660, 0.08, 'sine', 1.3); }
+    } else if (phase === 'ride') {
+      const u = Math.min(1, t / TUNING.rideTime);
+      head = -1 + ease(u) * (TUNING.laps * M.L / M.pitch);
+      if (t >= chuffAt && u < 0.97) { chuff(headPos()); chuffAt += 0.2 + 0.25 * Math.abs(u - 0.5) * 2; }
+      if (u >= 1) { scene = 'end'; t = 0; KIT.log.finished++; KIT.sound(523, 0.7, 'sine', 1.01); }
+    }
+  }
+
+  /* --- 絵。x が進む向き、真上から見た形 --- */
+  function block(x, y, w, h, r, color) { const g = KIT.g; g.fillStyle = color; g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, r); g.fill(); }
+  function at(p, scale, fn) { const g = KIT.g; g.save(); g.translate(p.x, p.y); g.rotate(p.a || 0); g.scale(scale, scale); fn(); g.restore(); }
+  function drawCar(c) {
+    const l = M.len, w = M.wid, g = KIT.g;
+    block(0, w * 0.1, l, w, w * 0.22, '#0002');
+    block(l * 0.53, 0, l * 0.12, w * 0.16, 2, '#444'); block(-l * 0.53, 0, l * 0.12, w * 0.16, 2, '#444');
+    block(0, 0, l, w, w * 0.22, c.color);
+    if (c.kind === '客車') { block(0, 0, l * 0.84, w * 0.62, w * 0.14, '#fff6e0'); for (const i of [-1, 0, 1]) block(i * l * 0.25, 0, l * 0.15, w * 0.4, 3, '#7cc4e0'); return; }
+    if (c.kind === 'タンク') { block(0, 0, l * 0.86, w * 0.68, w * 0.34, '#e8edf0'); block(0, -w * 0.14, l * 0.62, w * 0.1, w * 0.05, '#fff'); KIT.circle(0, 0, w * 0.15, c.color); return; }
+    block(0, 0, l * 0.84, w * 0.7, w * 0.1, '#5a4634');
+    if (c.kind === '丸太') { for (const i of [-1, 0, 1]) block(0, i * w * 0.21, l * 0.76, w * 0.18, w * 0.09, i ? '#c68b4f' : '#dba566'); return; }
+    if (c.kind === '玉') { KIT.circle(0, 0, w * 0.4, '#fff'); g.fillStyle = '#ff5d73'; g.beginPath(); g.arc(0, 0, w * 0.4, -0.6, 0.6); g.arc(0, 0, w * 0.4, Math.PI - 0.6, Math.PI + 0.6); g.fill(); return; }
+    const fruit = ['#e63946', '#ffb703', '#7cb518'];
+    for (let i = 0; i < 8; i++) KIT.circle((i % 4 - 1.5) * l * 0.19, (i < 4 ? -1 : 1) * w * 0.16, w * 0.17, c.kind === '石炭' ? (i % 2 ? '#2b2b2b' : '#474747') : fruit[i % 3]);
+  }
+  function drawLoco() {
+    const l = M.len, w = M.wid;
+    block(0, w * 0.1, l, w, w * 0.25, '#0002');
+    block(-l * 0.53, 0, l * 0.12, w * 0.16, 2, '#444');
+    block(0, 0, l, w * 0.94, w * 0.2, '#2f4858');
+    block(l * 0.14, 0, l * 0.68, w * 0.66, w * 0.33, '#33a07a');
+    block(l * 0.5, 0, l * 0.07, w * 0.8, 3, '#d64933');
+    block(-l * 0.28, 0, l * 0.36, w * 1.04, w * 0.12, '#1f6f54'); block(-l * 0.28, 0, l * 0.22, w * 0.7, w * 0.1, '#ffd166');
+    KIT.circle(l * 0.26, 0, w * 0.2, '#2b2b2b'); KIT.circle(l * 0.26, 0, w * 0.11, '#666'); KIT.circle(l * 0.02, 0, w * 0.12, '#ffd166');
+  }
+  function drawTrack() {
+    const g = KIT.g, w = M.wid;
+    const n = Math.round(M.L / (w * 0.55));
+    g.strokeStyle = '#b08a5b'; g.lineWidth = w * 0.18; g.lineCap = 'butt'; g.beginPath();
+    for (let i = 0; i < n; i++) { const p = rail(i / n * M.L), x = -Math.sin(p.a) * w * 0.5, y = Math.cos(p.a) * w * 0.5; g.moveTo(p.x - x, p.y - y); g.lineTo(p.x + x, p.y + y); }
+    g.stroke();
+    g.strokeStyle = '#7d8790'; g.lineWidth = Math.max(2.5, w * 0.07);
+    for (const o of [-1, 1]) { const d = o * w * 0.27; g.beginPath(); g.roundRect(M.inset - d, M.inset - d, M.W + d * 2, M.H + d * 2, M.r + d); g.stroke(); }
+  }
+  function draw() {
+    const g = KIT.g;
+    g.fillStyle = '#cfe6b0'; g.fillRect(0, 0, KIT.w, KIT.h);
+    drawTrack();
+    if (scene === 'play' && phase === 'ready') { // つなぐ場所を、車両の形の点線で見せる
+      const d = rail(0), on = grab !== null;
+      at(d, 1 + Math.sin(clock * (on ? 9 : 4)) * (on ? 0.07 : 0.03), () => {
+        block(0, 0, M.len, M.wid, M.wid * 0.22, on ? '#fffc' : '#fff8');
+        g.strokeStyle = '#e4572e'; g.lineWidth = 3; g.setLineDash([9, 7]); g.beginPath(); g.roundRect(-M.len / 2, -M.wid / 2, M.len, M.wid, M.wid * 0.22); g.stroke();
+      });
+    }
+    // つないだ衝撃が、後ろから前へ順に伝わる
+    const jolt = (i) => { const q = shock - i * 0.035; return q > 0 && q < 0.3 ? Math.sin(q / 0.3 * Math.PI) * M.pitch * 0.09 : 0; };
+    const hs = headPos(), N = cars.length;
+    cars.forEach((c, i) => at(place(hs - (i + 1) * M.pitch + jolt(N - 1 - i)), 1, () => drawCar(c)));
+    at(place(hs + jolt(N)), 1, drawLoco);
+    for (const p of puffs) KIT.circle(p.x + p.t * 8, p.y - p.t * 26, M.wid * (0.14 + p.t * 0.26), `rgba(255,255,255,${0.85 * (1 - p.t / 1.1)})`);
+    if (loose) {
+      const inv = phase === 'ready' && grab === null && KIT.idle > TUNING.hintAfter;
+      if (inv) { // 触られないときは、車両の影が「つなぐ場所」まで動いて見せる
+        const u = ease(Math.min(1, (clock % 2) / 1.4)), d = rail(0);
+        g.globalAlpha = 0.45; at({ x: loose.x + (d.x - loose.x) * u, y: loose.y + (d.y - loose.y) * u }, 1, () => drawCar(loose)); g.globalAlpha = 1;
+      }
+      const pop = Math.min(1, loose.born / 0.2), s = pop * (grab !== null ? 1.15 : phase === 'snap' ? 1.05 : 1 + Math.sin(clock * 3) * 0.025);
+      at({ x: loose.x, y: loose.y, a: inv ? Math.sin(clock * 12) * 0.06 : 0 }, s, () => drawCar(loose));
+    }
+    if (scene === 'end') { // 落ち着いた終わり。触ったときだけ、もう一回
+      const x = KIT.w / 2, y = KIT.h / 2, s = endSize();
+      KIT.circle(x, y, s * 0.46, '#fff');
+      g.strokeStyle = '#2e86ab'; g.lineWidth = s * 0.07; g.lineCap = 'round';
+      g.beginPath(); g.arc(x, y, s * 0.22, -0.4, 4.6); g.stroke();
+      const ex = x + Math.cos(-0.4) * s * 0.22, ey = y + Math.sin(-0.4) * s * 0.22;
+      g.beginPath(); g.moveTo(ex - s * 0.12, ey + s * 0.01); g.lineTo(ex, ey); g.lineTo(ex + s * 0.03, ey - s * 0.13); g.stroke();
+    }
+  }
+
   return {
-    layout() {},
-    down(x, y) {
-      const hit = targets().find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
-      if (!hit) return false;
+    layout() { measure(); if (!loose && !cars.length) reset(); else if (loose && grab === null) Object.assign(loose, spot()); },
+    down(x, y, id) {
       if (scene === 'end') {
-        if (t < 1) return false; // 終わった直後の連打で始まらないように
-        scene = 'play'; round = 0; at = { x: 0.5, y: 0.5 }; KIT.log.replays++;
+        if (t < 1 || !inside(targets()[0], x, y)) return false; // 終わった直後の連打で始まらないように
+        scene = 'play'; reset(); KIT.log.replays++;
         KIT.react(x, y, COLORS[0], 12); KIT.sound(523, 0.2);
         return true;
       }
-      KIT.react(x, y, COLORS[round % COLORS.length], 14);
-      KIT.sound(392 * Math.pow(1.122, round), 0.25, 'triangle', 1.5);
-      round++;
-      if (round >= TUNING.rounds) {
-        scene = 'end'; t = 0; KIT.log.finished++;
-        KIT.sound(784, 0.6, 'sine', 1.02);
-      } else hop();
+      if (phase === 'ride') { KIT.react(x, y, '#ffffff', 8); whistle(); return true; }
+      if (phase !== 'ready' || !loose || !inside(box('', loose.x, loose.y, M.bw, M.bh), x, y, 24)) return false;
+      grab = { id, dx: loose.x - x, dy: loose.y - y };
+      KIT.react(x, y, loose.color, 8); KIT.sound(440, 0.1, 'triangle', 1.4);
       return true;
     },
-    move() {}, up() {},
-    update(dt) { t += dt; moving = Math.max(0, moving - dt); },
-    draw() {
-      const g = KIT.g, s = size();
-      if (scene === 'end') { // 落ち着いた終わり。触ったときだけ、もう一回
-        for (let i = 0; i < TUNING.rounds; i++) {
-          const a = (i / TUNING.rounds) * Math.PI * 2 - Math.PI / 2, d = s * 0.72;
-          KIT.circle(KIT.w / 2 + Math.cos(a) * d, KIT.h / 2 + Math.sin(a) * d, s * 0.1, COLORS[i % COLORS.length]);
-        }
-        KIT.circle(KIT.w / 2, KIT.h / 2, s * 0.46, '#fff');
-        g.strokeStyle = COLORS[1]; g.lineWidth = s * 0.07; g.lineCap = 'round';
-        g.beginPath(); g.arc(KIT.w / 2, KIT.h / 2, s * 0.22, -0.4, 4.6); g.stroke();
-        const ex = KIT.w / 2 + Math.cos(-0.4) * s * 0.22, ey = KIT.h / 2 + Math.sin(-0.4) * s * 0.22;
-        g.beginPath(); g.moveTo(ex - s * 0.12, ey + s * 0.01); g.lineTo(ex, ey); g.lineTo(ex + s * 0.03, ey - s * 0.13); g.stroke();
-        return;
-      }
-      const u = 1 - moving / TUNING.hopTime, a = px(from), b = px(at);
-      const x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u - (moving > 0 ? Math.sin(u * Math.PI) * s * 0.5 : 0);
-      const invite = KIT.idle > TUNING.hintAfter ? Math.sin(t * 12) * s * 0.05 : 0;
-      KIT.circle(x + invite, y, s * (0.46 + Math.sin(t * 3) * 0.015), COLORS[round % COLORS.length]);
-      KIT.circle(x + invite - s * 0.14, y - s * 0.16, s * 0.08, '#fff8');
+    move(x, y, id) {
+      if (!grab || grab.id !== id) return;
+      KIT.idle = 0;
+      loose.x = x + grab.dx; loose.y = y + grab.dy;
+      const d = rail(0);
+      if (Math.hypot(loose.x - d.x, loose.y - d.y) < M.pitch * TUNING.magnet) couple(); // 近づくだけで吸いつく
     },
-    targets,
+    up(x, y, id) {
+      if (!grab || grab.id !== id) return;
+      grab = null;
+      const d = rail(0), hs = headPos();
+      let near = Math.abs(loose.x - d.x) < M.bw && Math.abs(loose.y - d.y) < M.bh;
+      for (let i = 0; i <= cars.length; i++) { const p = rail(hs - i * M.pitch); near ||= Math.hypot(loose.x - p.x, loose.y - p.y) < M.pitch * 0.55; }
+      if (near) { couple(); return; } // 列車のどこに重ねても、後ろへ回ってつながる
+      const f = (v, a, n) => (n > 0 ? Math.min(1, Math.max(0, (v - a) / n)) : 0.5);
+      loose.u = f(loose.x, M.area.x, M.area.w); loose.v = f(loose.y, M.area.y, M.area.h);
+    },
+    update, draw, targets,
     hint() {
-      const r = targets()[0];
-      return r ? { type: 'tap', x: r.x + r.w / 2, y: r.y + r.h / 2 } : null;
+      if (scene === 'end') return { type: 'tap', x: KIT.w / 2, y: KIT.h / 2 };
+      if (!targets().length) return null;
+      const d = rail(0);
+      return { type: 'drag', from: { x: loose.x, y: loose.y }, to: { x: d.x, y: d.y } };
     },
-    state: () => ({ scene, round, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
+    state: () => ({ scene, round: cars.length, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
   };
 })();
 
