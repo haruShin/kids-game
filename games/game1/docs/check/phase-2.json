@@ -1,9 +1,9 @@
 {
   "pass": true,
-  "file": "proto/a.html",
+  "file": "proto/b.html",
   "age": 4,
   "minTargetPx": 126,
-  "date": "2026-12-31T13:31:21.380Z",
-  "hash": "be44e81ad1369c9a8869cf29cb97c6f81f31faa39152882f112a11d65449d3ff",
+  "date": "2026-12-31T14:47:48.666Z",
+  "hash": "0b3ce00c55c2e9934a5bb1ab99a9a7741fa53afa9ac94856b8233ea9633caead",
   "fails": {}
 }
