@@ -297,9 +297,11 @@ const GAME = (() => {
   /* --- 終わり方: 明かりが消える → 花火と風船で大きくおいわい → ゆっくり暗くなって、おしまい。もう一度遊ぶには、足し算を1問解く --- */
   function goodnight() { phase = 'dark'; t = 0; press.clear(); KIT.sound(300, 0.12, 'square', 0.7); }
   const HUES = ['#ff5a5f', '#ffb400', '#ffe14d', '#3ecf8e', '#4db5ff', '#b388ff', '#ff8fc7'], rnd = (a, b) => a + Math.random() * (b - a);
-  let show = { shells: [], stars: [], balloons: [], paper: [], next: 0, glow: 0, n: 0, bits: [] };
-  function party() { phase = 'party'; t = 0; tooted = 0; show = { shells: [], stars: [], balloons: [], paper: [], next: 0, glow: 0, n: 0, bits: [] }; sound.fanfare(); sound.cheer(); for (let i = 0; i < 20; i++) show.balloons.push({ x: (((i * 7) % 20) + 0.5) / 20 + rnd(-0.02, 0.02), y: 1.1 + i * 0.07, v: rnd(0.17, 0.27), r: rnd(0.06, 0.095) * KIT.h, c: HUES[i % 7], p: rnd(0, 6) }); }
-  function burst(x, y, big) { const c = any(HUES), c2 = any(HUES), n = big ? 46 : 26, s = (big ? 1.35 : 0.8) * KIT.h; for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, k = i % 2 ? 1 : 0.58; show.stars.push({ x, y, vx: Math.cos(a) * s * k, vy: Math.sin(a) * s * k, t: 0, life: rnd(1.1, 1.7), c: i % 2 ? c : c2, front: t > TUNING.party - 2.6 }); } show.glow = 1; if (show.stars.length > 300) show.stars.splice(0, show.stars.length - 300); }
+  let show = { shells: [], stars: [], balloons: [], paper: [], next: 0, glow: 0, n: 0, lit: 9, bits: [] };
+  function party() { phase = 'party'; t = 0; tooted = 0; show = { shells: [], stars: [], balloons: [], paper: [], next: 0, glow: 0, n: 0, lit: 9, bits: [] }; sound.fanfare(); sound.cheer(); for (let i = 0; i < 20; i++) show.balloons.push({ x: (((i * 7) % 20) + 0.5) / 20 + rnd(-0.02, 0.02), y: 1.1 + i * 0.07, v: rnd(0.17, 0.27), r: rnd(0.06, 0.095) * KIT.h, c: HUES[i % 7], p: rnd(0, 6) }); }
+  // 花火が開くのは、画面全体で1秒に3回まで（TUNING.flash 秒に1回）。同時に開くのは1回と数える。激しい点滅を避けるため
+  const mayBurst = () => show.lit >= TUNING.flash || show.lit < 0.001;
+  function burst(x, y, big) { show.lit = 0; const c = any(HUES), c2 = any(HUES), n = big ? 46 : 26, s = (big ? 1.35 : 0.8) * KIT.h; for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, k = i % 2 ? 1 : 0.58; show.stars.push({ x, y, vx: Math.cos(a) * s * k, vy: Math.sin(a) * s * k, t: 0, life: rnd(1.1, 1.7), c: i % 2 ? c : c2, front: t > TUNING.party - 2.6 }); } show.glow = 1; if (show.stars.length > 300) show.stars.splice(0, show.stars.length - 300); }
   /* 風船をたたくと、パンと割れる。指で狙いやすいよう、見た目より広く当てる。割れた分は、また下から上がってくる */
   const where = (b) => ({ x: b.x * KIT.w + Math.sin(clock * 1.3 + b.p) * 12, y: b.y * KIT.h });
   function popAt(x, y) {
@@ -309,9 +311,11 @@ const GAME = (() => {
     if (t < TUNING.party - 2) Object.assign(best, { x: rnd(0.05, 0.95), y: 1.15 + rnd(0, 0.25), v: rnd(0.17, 0.27), c: any(HUES) }); else show.balloons.splice(show.balloons.indexOf(best), 1); return true;
   }
   function revel(dt) {
-    const end = TUNING.party, W = KIT.w, H = KIT.h; show.next -= dt; show.glow = Math.max(0, show.glow - dt * 1.6);
-    if (t < end && show.next <= 0) { const fin = t > end - 2.6, e = show.n++ % 2 ? 1 : -1; show.next = fin ? 0.22 : rnd(0.38, 0.65); show.shells.push({ x: W / 2 + e * rnd(W * 0.18, W * 0.42), y: H, to: rnd(H * 0.14, H * 0.5), t: 0, big: fin || show.n % 3 === 0 }); if (!fin) sound.rocket(); } // 最後は、たてつづけに上がる
-    for (const q of show.shells) { q.t += dt; if (q.t >= 0.55) { q.done = true; burst(q.x, q.to, q.big); sound.boom(q.big); } } show.shells = show.shells.filter((q) => !q.done);
+    const end = TUNING.party, W = KIT.w, H = KIT.h; show.next -= dt; show.glow = Math.max(0, show.glow - dt * 1.6); show.lit += dt;
+    if (t < end && show.next <= 0) { // 最後は、左右から2発ずつ、たてつづけに上がる
+      const fin = t > end - 2.6, e = show.n++ % 2 ? 1 : -1, up = (q) => show.shells.push({ x: W / 2 + q * rnd(W * 0.18, W * 0.42), y: H, to: rnd(H * 0.14, H * 0.5), t: 0, big: fin || show.n % 3 === 0 }); up(e); if (fin) up(-e); else sound.rocket(); show.next = fin ? 0.4 : rnd(0.38, 0.65);
+    }
+    for (const q of show.shells) { q.t += dt; if (q.t >= 0.55 && mayBurst()) { q.done = true; burst(q.x, q.to, q.big); sound.boom(q.big); } } show.shells = show.shells.filter((q) => !q.done);
     for (const q of show.stars) { q.t += dt; const k = Math.exp(-2.2 * dt); q.vx *= k; q.vy = q.vy * k + 60 * dt; q.x += q.vx * dt; q.y += q.vy * dt; } show.stars = show.stars.filter((q) => q.t < q.life);
     for (const b of show.balloons) { b.y -= b.v * dt; if (b.y < -0.25 && t < end - 2) b.y = 1.2; } for (const q of show.bits) q.t += dt; show.bits = show.bits.filter((q) => q.t < 0.75);
     if (t > 1 && t < end && show.paper.length < 170) for (let i = 0; i < 3; i++) show.paper.push({ x: rnd(0, W), y: -12, v: rnd(70, 130), p: rnd(0, 6), c: any(HUES), w: rnd(7, 12) });
@@ -688,7 +692,7 @@ const GAME = (() => {
       if (phase === 'park') { const hit = targets().find((q) => inside(q, x, y)); if (!hit) return false; press.set(id, hit.id); KIT.react(x, y, hit.id === '汽笛' ? '#ffd166' : '#9cc8f0', 8); if (hit.id === '汽笛') toot(); else lastPress = 0; return true; }
       if (phase === 'parked') { if (!album || !inside(bulb(), x, y)) return false; KIT.react(x, y, '#cfdcff', 14); goodnight(); return true; }
       if (phase === 'title') { if (veilTo || !inside(startBox(), x, y)) return false; KIT.react(x, y, '#ffe08a', 18); KIT.sound(523, 0.3, 'triangle', 1.5); veilTo = 1; return true; }
-      if (phase === 'party') { if (t < TUNING.party + TUNING.fade * 0.6 && popAt(x, y)) return true; if (t < TUNING.party) { burst(x, y, false); KIT.feedback++; sound.boom(false); } return true; } // 風船は割れる。ほかの所には、小さな花火
+      if (phase === 'party') { if (t < TUNING.party + TUNING.fade * 0.6 && popAt(x, y)) return true; if (t < TUNING.party) { if (show.lit >= TUNING.flash) { burst(x, y, false); KIT.feedback++; sound.boom(false); } else { KIT.react(x, y, any(HUES), 10); KIT.sound(any([523, 587, 659, 784]), 0.12, 'triangle', 1.2); } } return true; } // 風船は割れる。ほかの所には、小さな花火。続けてたたいたときは、粒だけ
       if (phase === 'over') { if (offerOn() && inside(againBox(), x, y)) ask(); return true; } if (phase === 'quiz') { const k = keys().find((q) => inside(q, x, y)); if (k) press1(k.id, x, y); return true; }
       if (['leave', 'dark', 'right'].includes(phase)) return phase === 'right';
       if (atGate()) {
