@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 3D版のゲームを、1つのHTMLにまとめる。リポジトリの一番上で実行する:
-//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b〜f も同じ
+//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b〜g も同じ
 // 外部から読み込まないよう、three.js（MITライセンス）も中に入れる。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,6 +15,7 @@ IMPORT.c = IMPORT.b; // 分かれ道のある世界
 IMPORT.d = IMPORT.b.replace('WHALE }', 'WHALE, whaleShape }') + `\nimport { jamShape, whaleSign } from './jams.js';`; // 道中の出来事を足したもの
 IMPORT.e = IMPORT.d + `\nimport { makeShed, shedBadge, SKY, LIT, DARK } from './shed.js';\nimport { GLOW } from './geo.js';`; // 日が暮れて車庫へ帰る
 IMPORT.f = IMPORT.e.replace('./world-b.js', './world-f.js') + `\nimport { createLife } from './life.js';`; // スタート画面、音楽、おいわい、街の暮らし
+IMPORT.g = IMPORT.f + `\nimport { BAND } from './band.js';`; // 音楽を、録音した楽器の演奏に
 const entry = `import * as THREE from 'three';
 ${IMPORT[id]}
 import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, LOADED, COACH, STEPS } from './models.js';
@@ -24,7 +25,7 @@ import { material } from './geo.js';
 ${read('tuning.js')}\n${process.env.EXTRA ?? ''}\n${read('kit.js')}\n${read(`game-${id}.js`).replace('  return {\n    layout()', (process.env.JUMP ?? '') + '  return {\n    layout()')}
 window.__game = { targets: () => GAME.targets().map(KIT.toPage), hint: () => { const h = GAME.hint(); return h && (h.type === 'tap' ? { ...h, ...KIT.toPage(h) } : { ...h, from: KIT.toPage(h.from), to: KIT.toPage(h.to) }); }, state: GAME.state }; // 自動検査の窓口
 KIT.start();`;
-const r = await build({ stdin: { contents: entry, resolveDir: path.resolve(dir), loader: 'js' }, bundle: true, minify: true, format: 'iife', target: 'es2021', charset: 'utf8', legalComments: 'inline', write: false });
+const r = await build({ stdin: { contents: entry, resolveDir: path.resolve(dir), loader: 'js' }, bundle: true, loader: { '.mp3': 'binary' }, minify: true, format: 'iife', target: 'es2021', charset: 'utf8', legalComments: 'inline', write: false });
 const js = r.outputFiles[0].text.replaceAll('</script', '<\\/script');
 const out = process.env.OUT ?? `games/game2/proto/${id}.html`;
 fs.writeFileSync(out, read('page.html').replace('/*GAME*/', () => js));
