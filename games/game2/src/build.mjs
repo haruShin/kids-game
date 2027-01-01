@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 // 3D版のゲームを、1つのHTMLにまとめる。リポジトリの一番上で実行する:
-//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）
+//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b も同じ
 // 外部から読み込まないよう、three.js（MITライセンス）も中に入れる。
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const { build } = createRequire(path.resolve('x.js'))('esbuild');
 const id = process.argv[2] ?? 'a', dir = 'games/game2/src', read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+const IMPORT = { // 試作ごとに違う部品
+  a: `import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, inTunnel } from './world.js';`,
+  b: `import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, bend, inTunnel, setRail, railLength, way, FORK, WHEEL, WHALE } from './world-b.js';`,
+};
 const entry = `import * as THREE from 'three';
-import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, inTunnel } from './world.js';
-import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, COACH, STEPS } from './models.js';
+${IMPORT[id]}
+import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, LOADED, COACH, STEPS } from './models.js';
 import { createAudio } from './audio.js';
 import { rider, typeOf, PEOPLE, CARGO, SEATS } from './riders.js';
 import { material } from './geo.js';

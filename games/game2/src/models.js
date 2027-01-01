@@ -4,7 +4,7 @@ import { Geo } from './geo.js';
 
 const shade = (c, f) => '#' + new THREE.Color(c).multiplyScalar(f).getHexString();
 export const COLORS = ['#e4572e', '#2e86ab', '#f3a712', '#8e5ea2', '#d1495b', '#3f9a6b', '#e07a2f'];
-export const FREIGHT = ['荷台', '平台'], COACH = ['客車', '特急', '二階建て', '展望車', '寝台車']; // 荷物を運ぶ車両と、人が乗る車両
+export const LOADED = ['石炭', '果物', 'タンク', '丸太', '玉'], FREIGHT = ['荷台', '平台'], COACH = ['客車', '特急', '二階建て', '展望車', '寝台車']; // 荷物を運ぶ車両と、人が乗る車両
 const GOLD = '#f2c14e', IRON = '#2f3a42';
 
 function wheels(g, xs, dia, z = 0.19) { for (const x of xs) for (const o of [-1, 1]) { g.tubeZ('#2b2b2b', x, 0.13 + dia / 2, o * z, 0.05, dia); g.tubeZ('#8b949b', x, 0.13 + dia / 2, o * (z + 0.022), 0.02, dia * 0.6); g.tubeZ('#444c52', x, 0.13 + dia / 2, o * (z + 0.03), 0.02, dia * 0.24); } }
