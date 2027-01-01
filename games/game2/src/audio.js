@@ -1,0 +1,47 @@
+// 機関車の音。録音は使わず、本物の音の成り立ちをまねて、その場で合成する
+export function createAudio(ctx, volume) { // ctx(): 使えるときだけ AudioContext を返す
+  let ac = null, out = null, noise = null, horn = null;
+  function ready() {
+    const c = ctx(); if (!c) return null;
+    if (c !== ac) {
+      ac = c; const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6; out = c.createGain(); out.gain.value = volume * 4; out.connect(comp).connect(c.destination);
+      noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return c;
+  }
+  const env = (t, a, peak, d) => { const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); return g; };
+  function hiss(t, type, freq, q, a, peak, d) { const s = ac.createBufferSource(), f = ac.createBiquadFilter(); s.buffer = noise; f.type = type; f.frequency.value = freq; f.Q.value = q; s.connect(f).connect(env(t, a, peak, d)).connect(out); s.start(t, Math.random() * 1.5); s.stop(t + a + d + 0.05); }
+  function tone(t, type, f0, f1, a, peak, d) { const o = ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + a + d); o.connect(env(t, a, peak, d)).connect(out); o.start(t); o.stop(t + a + d + 0.05); }
+  return {
+    // シュッ: 蒸気が煙突から吹き出す。4回に1回を強くすると、機関車らしい拍になる
+    chuff(power, strong, dark) { const c = ready(); if (!c) return; const t = c.currentTime, p = (strong ? 0.5 : 0.32) * (0.35 + power * 0.65); hiss(t, 'bandpass', dark ? 380 : 750, 0.7, 0.012, p, dark ? 0.26 : 0.15); hiss(t, 'highpass', 2600, 0.5, 0.008, p * 0.22, 0.09); tone(t, 'sine', 105, 55, 0.008, p * 0.5, 0.12); },
+    // ガタン／ゴトン: 車輪がレールの継ぎ目を越える。重い低音と、鉄の短い響き
+    joint(heavy, speed) { const c = ready(); if (!c) return; const t = c.currentTime, p = 0.24 + Math.min(1, speed / 5) * 0.24, k = heavy ? 1 : 0.7; tone(t, 'sine', heavy ? 92 : 118, 46, 0.004, p * k * 1.1, 0.13); hiss(t, 'lowpass', 420, 0.8, 0.003, p * k, 0.08); hiss(t, 'bandpass', heavy ? 1500 : 2050, 7, 0.002, p * 0.34, 0.07); },
+    // ポーッ: 5つの管が同時に鳴る汽笛。押している間、鳴り続ける
+    hornOn() {
+      const c = ready(); if (!c || horn) return; const t = c.currentTime, g = c.createGain(), f = c.createBiquadFilter(), list = []; f.type = 'lowpass'; f.frequency.setValueAtTime(500, t); f.frequency.linearRampToValueAtTime(2100, t + 0.16); f.Q.value = 0.6;
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.16, t + 0.05); g.gain.linearRampToValueAtTime(0.42, t + 0.2); f.connect(g).connect(out);
+      const lfo = c.createOscillator(), dep = c.createGain(); lfo.frequency.value = 5.2; dep.gain.value = 5; lfo.connect(dep); lfo.start(t); list.push(lfo);
+      [311, 370, 440, 523, 622].forEach((hz, i) => {
+        for (const cents of [-5, 6]) { const o = c.createOscillator(), a = c.createGain(); o.type = 'triangle'; o.detune.setValueAtTime(cents - 150, t); o.detune.linearRampToValueAtTime(cents, t + 0.2); dep.connect(o.detune); o.frequency.value = hz; a.gain.value = [0.2, 0.17, 0.17, 0.13, 0.1][i]; o.connect(a).connect(f); o.start(t); list.push(o); }
+        const s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain(); s.buffer = noise; s.loop = true; b.type = 'bandpass'; b.frequency.value = hz * 2; b.Q.value = 14; a.gain.value = 0.32; s.connect(b).connect(a).connect(f); s.start(t); list.push(s);
+      });
+      const s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain(); s.buffer = noise; s.loop = true; b.type = 'highpass'; b.frequency.value = 1800; a.gain.value = 0.035; s.connect(b).connect(a).connect(g); s.start(t); list.push(s);
+      horn = { g, list, c };
+    },
+    hornOff() { if (!horn) return; const { g, list, c } = horn, t = c.currentTime; horn = null; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0.0001, t, 0.11); list.forEach((o) => { if (o.detune && o.frequency) o.detune.setTargetAtTime(-120, t, 0.18); o.stop(t + 0.7); }); },
+    bell() { const c = ready(); if (!c) return; const t = c.currentTime; for (const [hz, p] of [[735, 0.16], [1190, 0.09], [1985, 0.05]]) tone(t, 'sine', hz, hz * 0.995, 0.003, p, 0.36); },
+    squeal(speed) { const c = ready(); if (!c) return; const t = c.currentTime, p = Math.min(0.09, speed * 0.02); hiss(t, 'bandpass', 2700, 16, 0.05, p * 3, 0.4); tone(t, 'sine', 2350, 2050, 0.05, p * 0.35, 0.35); },
+    // ぽすん: 席に座る。続けて乗るほど、音の高さが上がる
+    plop(n) { const c = ready(); if (!c) return; const t = c.currentTime, f = 392 * 2 ** ([0, 2, 4, 7, 9, 12, 14, 16][n % 8] / 12); tone(t, 'sine', 210, 90, 0.004, 0.6, 0.12); hiss(t, 'lowpass', 700, 0.6, 0.004, 0.25, 0.07); tone(t + 0.03, 'triangle', f, f * 1.01, 0.006, 0.3, 0.26); },
+    // 声のかわり: 人は「わっ」、ひつじは「メェ」、物はコトン
+    voice(kind, hi = 0) {
+      const c = ready(); if (!c) return; const t = c.currentTime;
+      if (kind === 'ひつじ') { const o = c.createOscillator(), a = c.createGain(), l = c.createOscillator(), d = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.setValueAtTime(430, t); o.frequency.linearRampToValueAtTime(350, t + 0.42); l.frequency.value = 11; d.gain.value = 26; l.connect(d).connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.2; a.gain.setValueAtTime(0.0001, t); a.gain.linearRampToValueAtTime(0.3, t + 0.04); a.gain.exponentialRampToValueAtTime(0.0001, t + 0.45); o.connect(f).connect(a).connect(out); o.start(t); l.start(t); o.stop(t + 0.5); l.stop(t + 0.5); }
+      else if (kind === 'はこ' || kind === 'かぼちゃ') tone(t, 'triangle', 260, 180, 0.004, 0.35, 0.09);
+      else { const f = { 帽子の子: 620, リボンの子: 700, おじいさん: 330, 麦わらの人: 480 }[kind] * (1 + hi * 0.12); tone(t, 'triangle', f, f * 1.45, 0.02, 0.28, 0.12); tone(t + 0.1, 'triangle', f * 1.45, f * 1.2, 0.02, 0.2, 0.12); }
+    },
+    steam() { const c = ready(); if (c) hiss(c.currentTime, 'highpass', 1700, 0.5, 0.08, 0.13, 0.9); }, // 止まったときの、プシュー
+    clank() { const c = ready(); if (!c) return; const t = c.currentTime; tone(t, 'sine', 150, 60, 0.003, 0.9, 0.14); for (const [hz, p] of [[1130, 0.2], [1730, 0.15], [2610, 0.08]]) tone(t, 'sine', hz, hz * 0.98, 0.002, p, 0.2); hiss(t, 'bandpass', 1900, 2, 0.002, 0.7, 0.06); hiss(t + 0.07, 'bandpass', 1500, 3, 0.002, 0.16, 0.05); },
+  };
+}
