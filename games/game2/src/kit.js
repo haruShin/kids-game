@@ -50,7 +50,7 @@ const KIT = (() => {
     e.preventDefault();
     if (!ac) { const C = window.AudioContext || window.webkitAudioContext; if (C) ac = new C(); }
     if (ac && ac.state !== 'running') ac.resume().catch(() => {});
-    if (k.over) return; // おしまいの後は、触っても何も起きない
+    if (k.over && !k.wake) return; // おしまいの後は、触っても何も起きない（wake: 足し算の問題だけは受けつける）
     guard();
     if (k.paused) return;
     const [x, y] = local(e);

@@ -70,13 +70,15 @@ class Song:
             if s.loop: L = int(round(s.len * SR)); z = y[:, :L].copy(); tail = y[:, L:]; z[:, :tail.shape[1]] += tail; y = z # 終わりの響きを、頭に重ねる
             out[st] = y
         return out
-# ---- 楽譜: 32小節。[低い音, 和音, ふし8つ（0=のばす、-1=休み）] ----
+# ---- 楽譜: [低い音, 和音, ふし8つ（0=のばす、-1=休み）] ----
+# くり返しの境目を感じさせない決まり: 締めくくる終わり方をしない（最後の小節のふしは、頭の音へ流れ込む）。全員が休む所を作らない。
+# 楽器の交代は、くり返しの頭ではなく、ふしの途中（4小節ずらした所）で行う。曲の入れ替わりは4小節ごとの区切り（audio.js）なので、そこは C・Am・F のどれかで始める
 C, G, Am, F, Em, Dm = [48, [60, 64, 67]], [43, [59, 62, 67]], [45, [57, 60, 64]], [41, [57, 60, 65]], [40, [59, 64, 67]], [50, [57, 62, 65]]
 n = lambda ch, *m: (ch[0], ch[1], m)
-A1 = [n(C, 76, 0, 79, 0, 76, 0, 72, 0), n(G, 74, 0, 0, 0, 67, 0, 0, 0), n(Am, 72, 0, 76, 0, 81, 0, 79, 0), n(F, 77, 0, 0, 0, -1, 0, 69, 0), n(C, 79, 0, 76, 0, 72, 0, 76, 0), n(F, 81, 0, 79, 0, 77, 0, 81, 0), n(G, 79, 0, 74, 0, 71, 0, 74, 0), n(G, 79, 0, 0, 0, -1, 0, 0, 0)]
-A2 = [n(C, 76, 0, 79, 0, 76, 0, 72, 0), n(G, 74, 0, 0, 71, 67, 0, 0, 0), n(Am, 72, 0, 76, 0, 81, 0, 79, 0), n(F, 77, 0, 0, 0, -1, 0, 81, 0), n(C, 79, 0, 76, 0, 72, 0, 76, 0), n(G, 74, 0, 77, 0, 79, 0, 71, 0), n(C, 72, 0, 0, 0, 76, 0, 79, 0), n(C, 84, 0, 0, 0, -1, 0, 0, 0)]
-B = [n(F, 81, 0, 0, 81, 79, 0, 77, 0), n(G, 79, 0, 0, 77, 74, 0, 71, 0), n(Em, 76, 0, 0, 79, 83, 0, 79, 0), n(Am, 84, 0, 83, 0, 81, 0, 0, 0), n(F, 77, 0, 81, 0, 84, 0, 81, 0), n(G, 83, 0, 79, 0, 74, 0, 77, 0), n(C, 76, 0, 0, 0, 79, 0, 0, 0), n(C, 72, 0, 0, 0, -1, 0, 0, 0)]
-D = [n(Am, 81, 0, 76, 0, 72, 0, 76, 0), n(Em, 79, 0, 76, 0, 71, 0, 76, 0), n(F, 77, 0, 72, 0, 69, 0, 72, 0), n(C, 76, 0, 0, 0, -1, 0, 67, 0), n(Dm, 74, 0, 77, 0, 81, 0, 77, 0), n(G, 79, 0, 77, 0, 74, 0, 71, 0), n(C, 72, 0, 76, 0, 79, 0, 76, 0), n(G, 74, 0, 0, 0, -1, 0, 0, 0)]
+A1 = [n(C, 76, 0, 79, 0, 76, 0, 72, 0), n(G, 74, 0, 0, 0, 67, 0, 71, 0), n(Am, 72, 0, 76, 0, 81, 0, 79, 0), n(F, 77, 0, 0, 0, 72, 0, 77, 0), n(C, 79, 0, 76, 0, 72, 0, 76, 0), n(F, 81, 0, 79, 0, 77, 0, 81, 0), n(G, 79, 0, 74, 0, 71, 0, 74, 0), n(G, 79, 0, 77, 0, 74, 0, 71, 74)]
+A2 = [n(C, 76, 0, 79, 0, 76, 0, 72, 0), n(G, 74, 0, 0, 71, 67, 0, 71, 0), n(Am, 72, 0, 76, 0, 81, 0, 79, 0), n(F, 77, 0, 0, 0, 79, 0, 81, 0), n(C, 79, 0, 76, 0, 72, 0, 76, 0), n(G, 74, 0, 77, 0, 79, 0, 71, 0), n(C, 72, 0, 0, 0, 76, 0, 79, 0), n(C, 84, 0, 0, 0, 83, 0, 79, 0)]
+B = [n(F, 81, 0, 0, 81, 79, 0, 77, 0), n(G, 79, 0, 0, 77, 74, 0, 71, 0), n(Em, 76, 0, 0, 79, 83, 0, 79, 0), n(Am, 84, 0, 83, 0, 81, 0, 79, 0), n(F, 77, 0, 81, 0, 84, 0, 81, 0), n(G, 83, 0, 79, 0, 74, 0, 77, 0), n(C, 76, 0, 0, 0, 79, 0, 76, 0), n(Em, 79, 0, 76, 0, 83, 0, 79, 0)]
+D = [n(Am, 81, 0, 76, 0, 72, 0, 76, 0), n(Em, 79, 0, 76, 0, 71, 0, 76, 0), n(F, 77, 0, 72, 0, 69, 0, 72, 0), n(C, 76, 0, 0, 0, 72, 0, 76, 0), n(F, 77, 0, 81, 0, 84, 0, 81, 0), n(C, 79, 0, 76, 0, 72, 0, 76, 0), n(Dm, 74, 0, 77, 0, 81, 0, 79, 0), n(G, 77, 0, 76, 0, 74, 0, 71, 74)]
 def line(bar): # ふしを (拍, 長さ, 高さ) に
     m = bar[2]; out = []
     for k in range(8):
@@ -95,8 +97,8 @@ def lead(s, st, ks, bar, b0, up=0, vel=1, legato=.96):
 def second(s, st, k, bar, b0, up=0, vel=.7):
     for b, l, m in line(bar): s.play(st, k, below(m, bar[1]) + up, b0 + b, l * .95, vel)
 def pad(s, st, bar, b0, vel=1, hi=True, beats=4): # 弦の和音。ひとつながりに聞こえるよう、少し重ねる
-    a = sorted(bar[1]); s.play(st, 'vc', bar[0] if bar[0] >= 43 else bar[0] + 12, b0, beats * .99, vel * .8); s.play(st, 'vla', a[0], b0, beats * .99, vel * .7); s.play(st, 'vla', a[1], b0, beats * .99, vel * .6)
-    if hi: s.play(st, 'vln', a[2], b0, beats * .99, vel * .6); s.play(st, 'vln', a[0] + 12, b0, beats * .99, vel * .45)
+    a = sorted(bar[1]); s.play(st, 'vc', bar[0] if bar[0] >= 43 else bar[0] + 12, b0, beats * 1.05, vel * .8); s.play(st, 'vla', a[0], b0, beats * 1.05, vel * .7); s.play(st, 'vla', a[1], b0, beats * 1.05, vel * .6)
+    if hi: s.play(st, 'vln', a[2], b0, beats * 1.05, vel * .6); s.play(st, 'vln', a[0] + 12, b0, beats * 1.05, vel * .45)
 def sprinkle(s, st, k, bar, b0, lo, vel=1): # ふしが休む所に入る、かけあがり
     for i in range(6): s.play(st, k, tones(bar[1], lo, i), b0 + 2 + i * .25, .4, vel * (.65 + i * .07))
 def oompah(s, st, bar, b0, vel=1, ks=('vlnp', 'vlap')):
@@ -111,42 +113,28 @@ def rhythm(s, st, b0, part, last): # 走っている間のリズム隊。シュ�
     if part in 'bc': s.hit(st, 'tamb', b0 + 1, .7); s.hit(st, 'tamb', b0 + 3, .9)
     if part == 'd': [s.hit(st, 'wood' if i % 2 else 'wood2', b0 + b, .8) for i, b in enumerate((0, .5, 1, 2, 2.5, 3))]
     if part == 'a': s.hit(st, 'tri', b0, .8); s.hit(st, 'trim', b0 + 2, .8)
-    if last: [s.hit(st, 'snaref', b0 + 3 + i * .25, .5 + i * .15) for i in range(4)]
+    if last: [s.hit(st, 'snaref', b0 + 3 + i * .25, .5 + i * .12) for i in range(4)]
 def day():
     s = Song(108, 32); base, go = 'base', 'go'
     for i, bar in enumerate(A1 + A2 + B + D):
-        b0, sec, k = i * 4, i // 8, i % 8; part = 'abcd'[sec]; rest = -1 in bar[2]; ch = sorted(bar[1]); oompah(s, base, bar, b0, .95 if sec != 2 else .8)
-        rhythm(s, go, b0, part, k == 7); s.play(go, 'tuba', bar[0] - 12 if bar[0] >= 45 else bar[0], b0, .5, .5); s.play(go, 'bsn', bar[0], b0, .5, .7); s.play(go, 'bsn', bar[0] + 7, b0 + 2, .5, .6)
+        b0, g, k = i * 4, ((i + 4) % 32) // 8, (i + 4) % 8; ch = sorted(bar[1]) # g: 楽器の組。28小節目で交代し、くり返しをまたいで3小節目まで同じ顔ぶれ
+        oompah(s, base, bar, b0, .88); [s.play(base, 'harp', tones(bar[1], 55, [0, 1, 2, 3, 4, 3, 2, 1][j]), b0 + j / 2, .5, .48) for j in range(8)] # 低音・はじく弦・ハープは、ずっと鳴り続ける
+        rhythm(s, go, b0, 'abcd'[g], i in (11, 19)); s.play(go, 'tuba', bar[0] - 12 if bar[0] >= 45 else bar[0], b0, .5, .5); s.play(go, 'bsn', bar[0], b0, .5, .7); s.play(go, 'bsn', bar[0] + 7, b0 + 2, .5, .6)
         for b in (.5, 1.5, 2.5, 3.5): s.play(go, 'marimba', ch[int(b) % 3] + 12, b0 + b, .4, .42) # 走ると、木琴がころころ入る
-        if sec == 0:
-            lead(s, base, [('flute', 1), ('glock', .5)], bar, b0)
-            if k >= 4: pad(s, base, bar, b0, .6, False); second(s, base, 'clar', bar, b0, 0, .5)
-            if rest: sprinkle(s, base, 'harp', bar, b0, 60)
-            elif k % 2 == 0: [s.play(base, 'clstac', q + 12, b0 + b, .3, .5) for b, q in ((1.5, ch[1]), (3.5, ch[2]))]
-        if sec == 1:
-            lead(s, base, [('clar', 1.05), ('flute', .55)], bar, b0); second(s, base, 'oboe', bar, b0, 0, .6); pad(s, base, bar, b0, .75)
-            for j in range(8): s.play(base, 'harp', tones(bar[1], 55, [0, 1, 2, 3, 4, 3, 2, 1][j]), b0 + j / 2, .5, .5)
-            if rest: sprinkle(s, base, 'xylo', bar, b0, 72, .9)
-        if sec == 2:
-            lead(s, base, [('vln', 1.35), ('flute', .4)], bar, b0); lead(s, base, [('vc', .55)], bar, b0, -12); pad(s, base, bar, b0, .6, False)
-            s.play(base, 'horn', ch[2], b0, 1.9, .7); s.play(base, 'horn', ch[1], b0 + 2, 1.9, .7); s.play(base, 'horn', ch[0], b0, 3.8, .5)
-            for j in range(8): s.play(base, 'harp', tones(bar[1], 60, [0, 2, 1, 3, 2, 4, 3, 1][j]), b0 + j / 2, .5, .45)
-            if rest or k in (3, 6): [s.play(base, 'glock', tones(bar[1], 79, j % 4), b0 + 2.5 + j * .25, .4, .6) for j in range(4)]
-        if sec == 3:
-            lead(s, base, [('oboe', .95), ('marimba', .6)], bar, b0); second(s, base, 'clar', bar, b0, 0, .5)
-            [s.play(base, 'flstac', q + 12, b0 + b, .3, .7) for b, q in ((.5, ch[1]), (1.5, ch[2]), (2.5, ch[1]), (3.5, ch[2]))]
-            if k >= 4: pad(s, base, bar, b0, .7)
-            if k == 3: sprinkle(s, base, 'picc', bar, b0, 79, .7)
-            if k == 7: [s.play(base, 'harp', q, b0 + 2 + j * .2, .6, .5 + j * .05) for j, q in enumerate((55, 59, 62, 65, 67, 71, 74, 77, 79, 83))]; s.hit(base, 'chime', b0 + 1, .8, 2.5) # 頭へ戻る合図
+        if g == 0: lead(s, base, [('flute', 1), ('glock', .3)], bar, b0); second(s, base, 'clar', bar, b0, 0, .55); pad(s, base, bar, b0, .68)
+        if g == 1: lead(s, base, [('clar', 1.05), ('flute', .5)], bar, b0); second(s, base, 'oboe', bar, b0, 0, .55); pad(s, base, bar, b0, .7)
+        if g == 2: lead(s, base, [('vln', 1.15), ('flute', .4)], bar, b0); lead(s, base, [('vc', .45)], bar, b0, -12); pad(s, base, bar, b0, .6, False); s.play(base, 'horn', ch[2], b0, 2, .65); s.play(base, 'horn', ch[1], b0 + 2, 2, .65)
+        if g == 3: lead(s, base, [('oboe', .95), ('marimba', .6)], bar, b0); second(s, base, 'clar', bar, b0, 0, .55); pad(s, base, bar, b0, .68); [s.play(base, 'flstac', q + 12, b0 + b, .3, .6) for b, q in ((.5, ch[1]), (1.5, ch[2]), (2.5, ch[1]), (3.5, ch[2]))]
+        if k == 7: sprinkle(s, base, ('xylo', 'glock', 'picc', 'glock')[g], bar, b0, 79 if g else 72, .7) # 次の楽器へ渡す、かけあがり
     return s
 def dusk(): # 夕方: 木管と弦で、あたたかく
-    s = Song(94, 16, .52); base, go = 'base', 'go'
-    for i, bar in enumerate(A2 + B):
-        b0, sec, k = i * 4, i // 8, i % 8; rest = -1 in bar[2]; ch = sorted(bar[1]); low = bar[0] - 12 if bar[0] >= 45 else bar[0]; pad(s, base, bar, b0, .85, sec == 0); s.play(base, 'bass', low, b0, 1.8, .8); s.play(base, 'bass', low + 7, b0 + 2, 1.6, .6)
+    s = Song(94, 16, .52); base, go = 'base', 'go'; bars = A1[:4] + A2[4:] + B[:4] + [B[4], n(C, 79, 0, 76, 0, 72, 0, 76, 0), D[6], D[7]]
+    for i, bar in enumerate(bars):
+        b0, g = i * 4, ((i + 4) % 16) // 8; ch = sorted(bar[1]); low = bar[0] - 12 if bar[0] >= 45 else bar[0]; pad(s, base, bar, b0, .85, g == 0); s.play(base, 'bass', low, b0, 2.1, .8); s.play(base, 'bass', low + 7, b0 + 2, 2, .6)
         for j in range(8): s.play(base, 'harp', tones(bar[1], 52, [0, 1, 2, 3, 4, 3, 2, 1][j]), b0 + j / 2, .5, .6)
-        if sec == 0: lead(s, base, [('clar', 1.1)], bar, b0); second(s, base, 'flute', bar, b0, 0, .45)
-        else: lead(s, base, [('oboe', .6), ('vln', 1.1)], bar, b0); s.play(base, 'horn', ch[2], b0, 1.9, .75); s.play(base, 'horn', ch[1], b0 + 2, 1.9, .7)
-        if rest: sprinkle(s, base, 'glock', bar, b0, 79, .6)
+        if g == 0: lead(s, base, [('clar', 1.1)], bar, b0, 0, 1, 1); second(s, base, 'flute', bar, b0, 0, .5)
+        else: lead(s, base, [('oboe', .6), ('vln', 1)], bar, b0, 0, 1, 1); s.play(base, 'horn', ch[2], b0, 2, .7); s.play(base, 'horn', ch[1], b0 + 2, 2, .65)
+        if (i + 4) % 8 == 7: sprinkle(s, base, 'glock', bar, b0, 79, .5)
         for j in range(8): s.hit(go, 'shaker', b0 + j / 2, .8 if j % 2 else .45, .2)
         s.hit(go, 'kick', b0, .8); s.hit(go, 'kick', b0 + 2.5, .5); s.hit(go, 'tri', b0 + 3, .7); s.hit(go, 'wood', b0 + 1, .6); s.hit(go, 'wood2', b0 + 1.5, .4); s.play(go, 'bsn', bar[0], b0, .5, .6); s.play(go, 'bsn', bar[0] + 7, b0 + 2, .5, .5)
         for b, q in ((1, 0), (1.5, 1), (3, 2), (3.5, 1)): s.play(go, 'vlnp', ch[q] + 12, b0 + b, .4, .6)
@@ -154,11 +142,11 @@ def dusk(): # 夕方: 木管と弦で、あたたかく
 def night(): # 夜: 鉄琴とハープ。うしろで弦が小さく
     s = Song(76, 16, .5); st = 'base'
     for i, bar in enumerate(A1 + D):
-        b0, sec, k = i * 4, i // 8, i % 8; pad(s, st, bar, b0, .8, False); lead(s, st, [('glock', .85)], bar, b0, 12 if sec == 0 else 0); low = bar[0] - 12 if bar[0] >= 45 else bar[0]; s.play(st, 'bass', low, b0, 2.5, .5)
-        lead(s, st, [('flute', .6) if sec else ('harp', .55)], bar, b0, 0 if sec else 0)
-        for j in range(4): s.play(st, 'harp', tones(bar[1], 52, [0, 2, 3, 1][j]), b0 + j, 1, .6)
-        if sec: s.play(st, 'horn', sorted(bar[1])[1], b0, 3.8, .4)
-        if -1 in bar[2]: [s.play(st, 'clar', tones(bar[1], 64, 2 - j), b0 + 2 + j * .5, .5, .4) for j in range(3)]
+        b0, g = i * 4, ((i + 4) % 16) // 8; pad(s, st, bar, b0, .8, False); low = bar[0] - 12 if bar[0] >= 45 else bar[0]; s.play(st, 'bass', low, b0, 2.5, .5)
+        lead(s, st, [('glock', .7), (('harp', .5), ('flute', .55))[g]], bar, b0, 0, 1, 1)
+        for j in range(8): s.play(st, 'harp', tones(bar[1], 52, [0, 1, 2, 3, 4, 3, 2, 1][j]), b0 + j / 2, .8, .5 if j % 2 == 0 else .36)
+        if g: s.play(st, 'horn', sorted(bar[1])[1], b0, 4, .4)
+        else: second(s, st, 'clar', bar, b0, 0, .3)
     return s
 def party(): # おいわい: ファンファーレから、全員で。12秒
     s = Song(126, 6, .5, False); st = 'base'
