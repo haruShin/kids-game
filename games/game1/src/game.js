@@ -4,7 +4,8 @@ const GAME = (() => {
   // phase: build=部品を選ぶ / built=機関車の完成。貨車へ進むボタンを待つ / off=取り外す / ready=車両を選ぶ。出発もできる / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=運転 / stop=駅に着く
   let scene = 'play', phase = 'build', yard = false, undoId = null, kept = 0, t = 0, // yard=車両をつなぐ場面
     clock = 0, step = 0, here = 0, L = null;
-  let cars = [], tray = [], loose = null, grab = null, from = null, hole = 0, shock = 9, bags = {}, design = [];
+  let cars = [], tray = [], loose = null, grab = null, demo = null, from = null, // demo=お手本で動いている物と、いまの位置
+    hole = 0, shock = 9, bags = {}, design = [];
   let pos = 0, v = 0, goal = 0, start = 0, throttle = 0, lastPress = 9, tooted = 9, hornAt = -9, bellAt = 0, chuffN = 0;
   const press = new Map(); // 押している指 → ボタン
 
@@ -118,7 +119,7 @@ const GAME = (() => {
   function undone() { if (from.car) { pos = from.pos - 1; if (tray.some(Boolean)) { phase = 'ready'; t = 0; save(); } else offer(); } else offer(); }
 
   /* --- 続きから。列車と場所を端末の中にだけ覚える --- */
-  const KEY = 'long-train-f';
+  const KEY = 'long-train';
   function save() {
     kept = clock; const mode = scene === 'end' ? 'end' : moving() ? 'ride' : yard ? 'yard' : 'loco';
     try { localStorage.setItem(KEY, JSON.stringify({ design, cars: cars.map((c) => [c.kind, c.color]), here, mode, pos, start })); } catch { /* 覚えられない端末では、最初から */ }
@@ -240,14 +241,14 @@ const GAME = (() => {
     // 選ぶ物は、カメラの前に浮かべて少し回す
     const choose = (phase === 'ready' || phase === 'build' || phase === 'snap' || phase === 'clank' || phase === 'go' || phase === 'off') && scene === 'play' && tray.some(Boolean), w = perPx(DEEP), idle = (phase === 'ready' || phase === 'build') && !grab && KIT.idle > TUNING.hintAfter;
     panel.visible = choose; if (choose) { float(panel, L.panel.x, L.panel.y, DEEP + 0.4); panel.quaternion.copy(camera.quaternion); panel.scale.setScalar(perPx(DEEP + 0.4)); }
-    const dest = choose || phase === 'snap' ? aim() : null, pick = Math.floor(clock / 2.4) % 3;
+    const dest = choose || phase === 'snap' ? aim() : null, show = KIT.idle - TUNING.hintAfter, pick = Math.floor(show / 2.4) % 3; demo = null;
     for (const c of tray) {
       if (!c) continue; const held = c === loose;
       if (held && phase === 'snap') { // 目的の場所へ、まっすぐ吸いつく
         const u = Math.min(1, t / TUNING.snapTime) ** 2, base = from.build ? loco : null; let q = ONE; const p = c.c.clone(); if (base) { p.applyMatrix4(loco.matrixWorld); q = loco.quaternion; } else { seat(O, joint()); O.updateMatrixWorld(); p.applyMatrix4(O.matrixWorld); q = O.quaternion; }
         c.obj.position.lerpVectors(from.p, p, u); c.obj.quaternion.slerpQuaternions(from.q, q, u); c.obj.scale.setScalar(from.s + (1 - from.s) * u); continue;
       }
-      let x = c.x, y = c.y; if (idle && c.slot === pick && dest) { const u = ease(Math.min(1, (clock % 2.4) / 1.5)) * 0.85; x += (dest.x - x) * u; y += (dest.y - y) * u; } // 触られないときは、自分で動いて見せる
+      let x = c.x, y = c.y; if (idle && c.slot === pick && dest) { const u = ease(Math.min(1, (show % 2.4) / 1.5)) * 0.85; x += (dest.x - x) * u; y += (dest.y - y) * u; demo = { c, x, y }; } // 触られないときは、自分で動いて見せる
       float(c.obj, x, y, DEEP); EU.set(0.42, -0.62 + Math.sin(clock * 1.4 + c.slot * 2) * 0.22, 0); TILT.setFromEuler(EU); c.obj.quaternion.copy(camera.quaternion).multiply(TILT);
       c.obj.scale.setScalar(c.fit * w * Math.min(1, c.born / 0.2) * (held ? 1.22 : 1));
     }
@@ -264,7 +265,7 @@ const GAME = (() => {
   const ICON = {
     play: (g) => tri(g, 0.02, 0.5), fast: (g) => { tri(g, -0.26, 0.36); tri(g, 0.24, 0.36); },
     undo: (g) => { g.lineWidth = 0.15; g.beginPath(); g.arc(0.02, 0.06, 0.34, -2.5, 2.2); g.stroke(); g.beginPath(); g.moveTo(-0.56, -0.02); g.lineTo(-0.42, -0.42); g.lineTo(-0.08, -0.16); g.closePath(); g.fill(); }, // 戻る矢印
-    station: (g) => { g.beginPath(); g.moveTo(-0.5, -0.04); g.lineTo(0, -0.46); g.lineTo(0.5, -0.04); g.closePath(); g.fill(); g.stroke(); g.fillRect(-0.34, 0, 0.24, 0.42); g.fillRect(0.1, 0, 0.24, 0.42); g.fillRect(-0.34, 0, 0.68, 0.16); }, // 駅
+    station: (g) => { g.beginPath(); for (const [x, y] of [[0, -0.52], [0.56, -0.02], [0.38, -0.02], [0.38, 0.44], [0.12, 0.44], [0.12, 0.12], [-0.12, 0.12], [-0.12, 0.44], [-0.38, 0.44], [-0.38, -0.02], [-0.56, -0.02]]) g.lineTo(x, y); g.closePath(); g.fill(); }, // 家
     pause: (g) => { for (const x of [-0.2, 0.2]) { g.beginPath(); g.roundRect(x - 0.11, -0.38, 0.22, 0.76, 0.06); g.fill(); } },
     horn: (g) => { g.beginPath(); g.moveTo(-0.5, -0.12); g.lineTo(-0.28, -0.12); g.lineTo(0.04, -0.36); g.lineTo(0.04, 0.36); g.lineTo(-0.28, 0.12); g.lineTo(-0.5, 0.12); g.closePath(); g.fill(); g.stroke(); for (const r of [0.24, 0.46]) { g.beginPath(); g.arc(0.08, 0, r, -0.7, 0.7); g.stroke(); } },
     cars: (g) => { for (const x of [-0.31, 0.31]) { g.beginPath(); g.roundRect(x - 0.25, -0.26, 0.5, 0.36, 0.06); g.fill(); for (const o of [-0.13, 0.13]) { g.beginPath(); g.arc(x + o, 0.23, 0.09, 0, 7); g.fill(); } } g.lineWidth = 0.08; g.beginPath(); g.moveTo(-0.1, 0.02); g.lineTo(0.1, 0.02); g.stroke(); }, // 連なった車両
@@ -274,11 +275,11 @@ const GAME = (() => {
     const now = performance.now(), dt = Math.min(0.05, (now - (draw.last || now)) / 1000); draw.last = now; tune(); render(dt);
     const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 }), S = L.S, idle = KIT.idle > TUNING.hintAfter;
     if (scene === 'end') { const [b, a, c] = ends().map(mid); button(a, S * 0.42, '#3a9d5d', false, ICON.play); button(b, S * 0.36, '#2e86ab', false, ICON.cars); button(c, S * 0.36, '#8264a8', false, ICON.wrench); return; }
-    if (phase === 'ride') { const held = new Set(press.values()), c = pedals(), call = !held.has('アクセル') && (v < -0.05 || (idle && v < 0.1)) ? 1 + Math.sin(clock * 9) * 0.08 : 1; button(c[0], S * 0.38, '#d64933', held.has('ブレーキ'), ICON.pause); button(c[1], S * 0.38, '#e39a12', held.has('汽笛'), ICON.horn); button(c[2], S * 0.4 * call, '#3a9d5d', held.has('アクセル'), ICON.fast); KIT.g.globalAlpha = 0.85; button(c[3], S * 0.29, '#2e86ab', false, ICON.station); KIT.g.globalAlpha = 1; return; }
+    if (phase === 'ride') { const held = new Set(press.values()), c = pedals(), call = !held.has('アクセル') && (v < -0.05 || (idle && v < 0.1)) ? 1 + Math.sin(clock * 9) * 0.08 : 1; button(c[0], S * 0.38, '#d64933', held.has('ブレーキ'), ICON.pause); button(c[1], S * 0.38, '#e39a12', held.has('汽笛'), ICON.horn); button(c[2], S * 0.4 * call, '#3a9d5d', held.has('アクセル'), ICON.fast); button(c[3], S * 0.31, '#2e86ab', false, ICON.station); return; }
     if (moving()) return;
-    if (yard || (step > 0 && phase !== 'off') || (phase === 'off' && step > 1)) { KIT.g.globalAlpha = canUndo() ? 1 : 0.55; button(L.undo, S * 0.32, yard && !cars.length ? '#8264a8' : '#e07a2f', undoId !== null, yard && !cars.length ? ICON.wrench : ICON.undo); KIT.g.globalAlpha = 1; }
+    if (yard || (step > 0 && phase !== 'off') || (phase === 'off' && step > 1)) button(L.undo, S * 0.32, yard && !cars.length ? '#8264a8' : '#e07a2f', undoId !== null, yard && !cars.length ? ICON.wrench : ICON.undo);
     if (phase === 'built') button(L.go, S * (0.42 + Math.sin(clock * 6) * 0.03), '#3a9d5d', false, ICON.cars);
-    if (yard && cars.length) { KIT.g.globalAlpha = phase === 'ready' ? 1 : 0.55; button(L.go, S * (full() ? 0.44 + Math.sin(clock * 6) * 0.03 : 0.37), '#3a9d5d', false, ICON.play); KIT.g.globalAlpha = 1; }
+    if (yard && cars.length) button(L.go, S * (full() ? 0.44 + Math.sin(clock * 6) * 0.03 : 0.37), '#3a9d5d', false, ICON.play);
   }
   document.addEventListener('visibilitychange', () => { press.clear(); undoId = null; if (document.hidden) { save(); sound.hornOff(); hornAt = -9; } slow = []; }); // 離れている間に指が離れても、押しっぱなしにしない
 
@@ -304,8 +305,12 @@ const GAME = (() => {
       if ((phase !== 'ready' && phase !== 'build') || grab) return false;
       if (canGo() && inside(box('', L.go), x, y)) { KIT.react(x, y, '#3a9d5d', 14); depart(); return true; }
       if (full()) return false;
-      const c = tray.filter((k) => k && inside(box('', L.slots[k.slot]), x, y, 10)).sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y))[0]; if (!c) return false;
-      loose = c; grab = { id, dx: c.x - x, dy: c.y - y, moved: 0 }; KIT.react(x, y, c.color, 8); KIT.sound(440, 0.1, 'triangle', 1.4); return true;
+      const far = (p) => Math.hypot(p.x - x, p.y - y), goal = box('', aim());
+      let c = tray.filter((k) => k && inside(box('', L.slots[k.slot]), x, y, 10)).sort((p, q) => far(p) - far(q))[0];
+      if (demo && far(demo) < (c ? far(c) : L.S * 0.7)) { c = demo.c; c.x = demo.x; c.y = demo.y; } // お手本で動いている物は、その場でつかめる
+      else if (demo && !c && inside(goal, x, y)) { c = demo.c; c.x = x; c.y = y; } // お手本の行き先をたたいたら、そこに付く
+      if (!c) { if (inside(goal, x, y)) KIT.idle = TUNING.hintAfter; return false; } // 置く場所だけを触ったら、すぐお手本を見せる
+      loose = c; grab = { id, dx: c.x - x, dy: c.y - y }; KIT.react(x, y, c.color, 8); KIT.sound(440, 0.1, 'triangle', 1.4); return true;
     },
     move(x, y, id) {
       if (press.size) KIT.idle = 0; if (!grab || grab.id !== id) return;
@@ -323,6 +328,6 @@ const GAME = (() => {
       if (phase === 'ride') return tap(pedals()[2]); if (!targets().length) return null; if (phase === 'built' || full() || cars.length >= 4) return tap(L.go);
       const d = aim(), c = tray[(step + cars.length) % 3]; return { type: 'drag', from: { x: c.x, y: c.y }, to: { x: d.x, y: d.y } };
     },
-    state: () => ({ scene, phase, yard, step, round: step + cars.length, cars: cars.length, speed: v, throttle, here, x: xAt(pos), left: goal - pos, level, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
+    state: () => ({ scene, phase, yard, demo: demo && { x: demo.x, y: demo.y }, step, round: step + cars.length, cars: cars.length, speed: v, throttle, here, x: xAt(pos), left: goal - pos, level, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
   };
 })();

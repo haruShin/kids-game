@@ -3,9 +3,9 @@ import * as THREE from 'three';
 
 const flat = (g) => { const f = g.index ? g.toNonIndexed() : g; f.computeVertexNormals(); return f; };
 const even = (g) => (g.index ? g.toNonIndexed() : g);
-const prism = (() => { // 三角屋根。底面の中心が原点、棟はx方向
+const prism = (() => { // 三角屋根。形の中心が原点、棟はx方向
   const v = [[-0.5, 0, 0.5], [0.5, 0, 0.5], [0.5, 1, 0], [-0.5, 1, 0], [0.5, 0, -0.5], [-0.5, 0, -0.5]], f = [[0, 1, 2], [0, 2, 3], [4, 5, 3], [4, 3, 2], [1, 4, 2], [5, 0, 3], [5, 4, 1], [5, 1, 0]];
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(f.flat().flatMap((i) => v[i]), 3)); g.computeVertexNormals(); return g;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(f.flat().flatMap((i) => [v[i][0], v[i][1] - 0.5, v[i][2]]), 3)); g.computeVertexNormals(); return g;
 })();
 const SHAPE = {
   box: even(new THREE.BoxGeometry(1, 1, 1)), prism,
@@ -33,6 +33,7 @@ export class Geo {
   box(c, x, y, z, w, h, d, ...r) { return this.put('box', c, x, y, z, w, h, d, ...r); }
   stand(c, x, y, z, w, h, d, ry) { return this.put('box', c, x, y + h / 2, z, w, h, d, ry); } // 足元の高さで置く
   tubeX(c, x, y, z, len, dia, shape = 'tube') { return this.put(shape, c, x, y, z, dia, len, dia, 0, 0, Math.PI / 2); }
+  roof(c, x, y, z, len, h, w) { return this.put('half', c, x, y, z, h, len, w, 0, 0, Math.PI / 2); } // かまぼこ形の屋根。hは丸い形の直径なので、見える高さは半分
   tubeZ(c, x, y, z, len, dia) { return this.put('tube', c, x, y, z, dia, len, dia, 0, Math.PI / 2, 0); }
   // 面を1枚。頂点は [x,y,z] を4つ、反時計回り
   quad(color, a, b, c, d) {
