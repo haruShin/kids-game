@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 3D版のゲームを、1つのHTMLにまとめる。リポジトリの一番上で実行する:
-//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b も同じ
+//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b と c も同じ
 // 外部から読み込まないよう、three.js（MITライセンス）も中に入れる。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +11,7 @@ const IMPORT = { // 試作ごとに違う部品
   a: `import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, inTunnel } from './world.js';`,
   b: `import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, bend, inTunnel, setRail, railLength, way, FORK, WHEEL, WHALE } from './world-b.js';`,
 };
+IMPORT.c = IMPORT.b; // 分かれ道のある世界
 const entry = `import * as THREE from 'three';
 ${IMPORT[id]}
 import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, LOADED, COACH, STEPS } from './models.js';
