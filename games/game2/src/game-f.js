@@ -278,7 +278,7 @@ const GAME = (() => {
     if (t >= end && t - dt < end) sound.farewell();
     if (t >= end + TUNING.fade) finish();
   }
-  let closed = 0; // 終わった時刻
+  let closed = 0, opened = false; // 終わった時刻 / スタート画面を出したか。画面の向きが変わっても、始めからにならない
   function finish() { phase = 'over'; scene = 'end'; t = 0; closed = Date.now(); KIT.over = true; KIT.log.finished++; sound.hornOff(); show.stars = []; show.paper = []; show.balloons = []; }
   const gloom = () => (phase === 'over' ? 1 : phase === 'party' ? ease(Math.max(0, Math.min(1, (t - TUNING.party) / TUNING.fade))) : 0); // 画面全体の暗さ
   function homing(dt) {
@@ -603,7 +603,7 @@ const GAME = (() => {
   document.addEventListener('visibilitychange', () => { press.clear(); undoId = null; pull = null; if (document.hidden) { save(); sound.hornOff(); hornAt = -9; } else if (phase === 'over' && Date.now() - closed > 3600e3) location.reload(); slow = []; }); // 離れている間に指が離れても、押しっぱなしにしない。おしまいのまま1時間以上たって開いたら、スタート画面から
 
   return {
-    layout() { measure(); if (!pos) { pos = joint() + 1; view(0, true); title(); view(0, true); } else for (const c of tray) if (c && c !== loose) Object.assign(c, L.slots[c.slot]); },
+    layout() { measure(); if (!opened) { opened = true; pos = joint() + 1; view(0, true); title(); view(0, true); } else for (const c of tray) if (c && c !== loose) Object.assign(c, L.slots[c.slot]); },
     down(x, y, id) {
       if (phase === 'park') { const hit = targets().find((q) => inside(q, x, y)); if (!hit) return false; press.set(id, hit.id); KIT.react(x, y, hit.id === '汽笛' ? '#ffd166' : '#9cc8f0', 8); if (hit.id === '汽笛') toot(); else lastPress = 0; return true; }
       if (phase === 'parked') { if (!album || !inside(bulb(), x, y)) return false; KIT.react(x, y, '#cfdcff', 14); goodnight(); return true; }
