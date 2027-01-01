@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // 3D版のゲームを、1つのHTMLにまとめる。リポジトリの一番上で実行する:
 //   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b〜i も同じ
+//   引数なしなら完成版（src/game.js → index.html）
 // 外部から読み込まないよう、three.js（MITライセンス）も中に入れる。
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const { build } = createRequire(path.resolve('x.js'))('esbuild');
-const id = process.argv[2] ?? 'a', dir = 'games/game2/src', read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+const id = process.argv[2] ?? 'index', dir = 'games/game2/src', read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
 const IMPORT = { // 試作ごとに違う部品
   a: `import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, inTunnel } from './world.js';`,
   b: `import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, bend, inTunnel, setRail, railLength, way, FORK, WHEEL, WHALE } from './world-b.js';`,
@@ -18,17 +19,18 @@ IMPORT.f = IMPORT.e.replace('./world-b.js', './world-f.js') + `\nimport { create
 IMPORT.g = IMPORT.f + `\nimport { BAND } from './band.js';`; // 音楽を、録音した楽器の演奏に
 IMPORT.h = IMPORT.g; // 足し算を解くと、もう一度遊べる
 IMPORT.i = IMPORT.h; // おいわいの風船が割れる
+IMPORT.index = IMPORT.i; // 完成版
 const entry = `import * as THREE from 'three';
 ${IMPORT[id]}
 import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, LOADED, COACH, STEPS } from './models.js';
 import { createAudio } from './audio.js';
 import { rider, typeOf, PEOPLE, CARGO, SEATS } from './riders.js';
 import { material } from './geo.js';
-${read('tuning.js')}\n${process.env.EXTRA ?? ''}\n${read('kit.js')}\n${read(`game-${id}.js`).replace('  return {\n    layout()', (process.env.JUMP ?? '') + '  return {\n    layout()')}
+${read('tuning.js')}\n${process.env.EXTRA ?? ''}\n${read('kit.js')}\n${read(id === 'index' ? 'game.js' : `game-${id}.js`).replace('  return {\n    layout()', (process.env.JUMP ?? '') + '  return {\n    layout()')}
 window.__game = { targets: () => GAME.targets().map(KIT.toPage), hint: () => { const h = GAME.hint(); return h && (h.type === 'tap' ? { ...h, ...KIT.toPage(h) } : { ...h, from: KIT.toPage(h.from), to: KIT.toPage(h.to) }); }, state: GAME.state }; // 自動検査の窓口
 KIT.start();`;
 const r = await build({ stdin: { contents: entry, resolveDir: path.resolve(dir), loader: 'js' }, bundle: true, loader: { '.mp3': 'binary' }, minify: true, format: 'iife', target: 'es2021', charset: 'utf8', legalComments: 'inline', write: false });
 const js = r.outputFiles[0].text.replaceAll('</script', '<\\/script');
-const out = process.env.OUT ?? `games/game2/proto/${id}.html`;
+const out = process.env.OUT ?? (id === 'index' ? 'games/game2/index.html' : `games/game2/proto/${id}.html`);
 fs.writeFileSync(out, read('page.html').replace('/*GAME*/', () => js));
 console.log(`${out}: ${Math.round(fs.statSync(out).size / 1024)}KB`);
