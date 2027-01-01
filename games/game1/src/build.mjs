@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const { build } = createRequire(path.resolve('x.js'))('esbuild');
-const dir = 'games/game1/src/f', read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+const dir = 'games/game1/src', read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
 const entry = `import * as THREE from 'three';
 import { createWorld, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, inTunnel } from './world.js';
 import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, COACH, STEPS } from './models.js';
@@ -16,6 +16,6 @@ window.__game = { targets: () => GAME.targets().map(KIT.toPage), hint: () => { c
 KIT.start();`;
 const r = await build({ stdin: { contents: entry, resolveDir: path.resolve(dir), loader: 'js' }, bundle: true, minify: true, format: 'iife', target: 'es2021', charset: 'utf8', legalComments: 'inline', write: false });
 const js = r.outputFiles[0].text.replaceAll('</script', '<\\/script');
-const out = process.env.OUT ?? 'games/game1/proto/f.html';
+const out = process.env.OUT ?? 'games/game1/index.html';
 fs.writeFileSync(out, read('page.html').replace('/*GAME*/', () => js));
 console.log(`${out}: ${Math.round(fs.statSync(out).size / 1024)}KB`);
