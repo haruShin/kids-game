@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 3D版のゲームを、1つのHTMLにまとめる。リポジトリの一番上で実行する:
-//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b〜h も同じ
+//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b〜i も同じ
 // 外部から読み込まないよう、three.js（MITライセンス）も中に入れる。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +17,7 @@ IMPORT.e = IMPORT.d + `\nimport { makeShed, shedBadge, SKY, LIT, DARK } from './
 IMPORT.f = IMPORT.e.replace('./world-b.js', './world-f.js') + `\nimport { createLife } from './life.js';`; // スタート画面、音楽、おいわい、街の暮らし
 IMPORT.g = IMPORT.f + `\nimport { BAND } from './band.js';`; // 音楽を、録音した楽器の演奏に
 IMPORT.h = IMPORT.g; // 足し算を解くと、もう一度遊べる
+IMPORT.i = IMPORT.h; // おいわいの風船が割れる
 const entry = `import * as THREE from 'three';
 ${IMPORT[id]}
 import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, LOADED, COACH, STEPS } from './models.js';
