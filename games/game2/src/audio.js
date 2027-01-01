@@ -1,5 +1,5 @@
-// 機関車の音。録音は使わず、本物の音の成り立ちをまねて、その場で合成する
-export function createAudio(ctx, volume) { // ctx(): 使えるときだけ AudioContext を返す
+// 機関車の音。本物の音の成り立ちをまねて、その場で合成する。音楽は、band（録音した楽器の演奏。band.js）があればそれを流し、なければその場で合成する
+export function createAudio(ctx, volume, band = null) { // ctx(): 使えるときだけ AudioContext を返す
   let ac = null, out = null, noise = null, horn = null;
   function ready() {
     const c = ctx(); if (!c) return null;
@@ -29,6 +29,24 @@ export function createAudio(ctx, volume) { // ctx(): 使えるときだけ Audio
     if (night ? k % 2 === 0 : k % 2 === 1 || k === 2 || k === 6) note(t, 'sine', hz(ch[night ? (k / 2) % 3 : ((k * 2) >> 1) % 3]), 0.045 * soft, half * 2.2); // 伴奏
     if (pace && !night && k % 2 === 1) { const s = ac.createBufferSource(), f = ac.createBiquadFilter(); s.buffer = noise; f.type = 'highpass'; f.frequency.value = 6000; s.connect(f).connect(env(t, 0.002, 0.02, 0.05)).connect(tune.g); s.start(t, 0.3); s.stop(t + 0.08); }
   }
+  /* --- 録音した楽器の演奏 --- */
+  const takes = {}, HEAD = 0.5; let deck = null, rest = 0; // HEAD: くり返す曲の前後につけた、つなぎの秒数
+  const decode = (u8) => { const O = window.OfflineAudioContext || window.webkitOfflineAudioContext; let o; try { o = new O(1, 1, 32000); } catch { o = new O(1, 1, 44100); } return new Promise((ok, no) => { const p = o.decodeAudioData(u8.slice().buffer, ok, no); if (p) p.then(ok, no); }); };
+  function take(name) { // 先に読みほぐしておく。スマホの記憶を使いすぎないよう、使うときだけ持つ
+    if (!takes[name]) { const q = (takes[name] = { buf: null, bad: false }); Promise.all(band[name].slice(0, 2).filter(Boolean).map(decode)).then((b) => { q.buf = b; }).catch(() => { q.bad = true; }); }
+    return takes[name];
+  }
+  if (band) take('day');
+  function lift(c, buf, to, at, loop) { const s = c.createBufferSource(); s.buffer = buf; if (loop) { s.loop = true; s.loopStart = HEAD; s.loopEnd = HEAD + loop; } s.connect(to); s.start(at, loop ? HEAD : 0); return s; }
+  function lower(c, fade) { if (!deck) return; const d = deck; deck = null; d.g.gain.cancelScheduledValues(c.currentTime); d.g.gain.setTargetAtTime(0.0001, c.currentTime, fade); for (const s of d.list) s.stop(c.currentTime + fade * 6); delete takes[d.name]; rest = c.currentTime + fade * 3; }
+  function perform(c, mood, pace, on) { // 昼・夕方・夜で曲が変わる。前の曲が小さくなってから、次の曲を始める。走っている間は、リズム隊が重なる
+    if (!on) { lower(c, 0.3); return true; }
+    const name = mood < 1.3 ? 'day' : mood < 2.3 ? 'dusk' : 'night', q = take(name); if (mood > 0.8 && mood < 1.3) take('dusk'); if (mood > 1.8) { take('night'); take('party'); take('bye'); }
+    if (q.bad) return false;
+    if (deck?.name !== name && q.buf) { lower(c, 0.5); if (c.currentTime < rest) return true; const g = c.createGain(), go = c.createGain(), at = c.currentTime + 0.05; g.gain.value = 0.55; go.gain.value = pace ? 1 : 0.0001; go.connect(g); g.connect(out); deck = { name, g, go, list: [lift(c, q.buf[0], g, at, band[name][2])] }; if (q.buf[1]) deck.list.push(lift(c, q.buf[1], go, at, band[name][2])); }
+    if (deck) deck.go.gain.setTargetAtTime(pace ? 1 : 0.0001, c.currentTime, pace ? 0.35 : 0.7); return true;
+  }
+  function once(c, name, vol) { const q = band && takes[name]; if (!q?.buf) return false; const g = c.createGain(); g.gain.value = vol; g.connect(out); lift(c, q.buf[0], g, c.currentTime + 0.03); return true; }
   function brass(t, f, peak, d) { const g = env(t, 0.03, peak, d), l = ac.createBiquadFilter(); l.type = 'lowpass'; l.frequency.setValueAtTime(700, t); l.frequency.linearRampToValueAtTime(2600, t + 0.06); l.connect(g).connect(out); for (const e of [-4, 5]) { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = e; const q = ac.createGain(); q.gain.value = 0.4; o.connect(q).connect(l); o.start(t); o.stop(t + d + 0.1); } }
   return {
     // シュッ: 蒸気が煙突から吹き出す。4回に1回を強くすると、機関車らしい拍になる
@@ -63,19 +81,19 @@ export function createAudio(ctx, volume) { // ctx(): 使えるときだけ Audio
     splash() { const c = ready(); if (!c) return; const t = c.currentTime; hiss(t, 'lowpass', 900, 0.5, 0.03, 0.75, 0.6); hiss(t + 0.06, 'highpass', 2200, 0.5, 0.1, 0.22, 0.8); tone(t, 'sine', 120, 50, 0.01, 0.6, 0.25); }, // ザブーン
     // うしろで小さく鳴り続ける音楽。昼は明るく、夕方はゆっくり、夜は静かに。mood: 0=昼 〜 3=夜、pace: 走っている間は軽い拍子が入る
     music(mood, pace, on = true) {
-      const c = ready(); if (!c) return; if (!tune || tune.c !== c) { const g = c.createGain(); g.gain.value = 0.0001; g.connect(out); tune = { c, g, n: 0, at: c.currentTime + 0.1 }; }
+      const c = ready(); if (!c) return; if (band && perform(c, mood, pace, on)) return; if (!tune || tune.c !== c) { const g = c.createGain(); g.gain.value = 0.0001; g.connect(out); tune = { c, g, n: 0, at: c.currentTime + 0.1 }; }
       tune.g.gain.setTargetAtTime(on ? 1.4 : 0.0001, c.currentTime, on ? 0.8 : 0.5); if (!on) { tune.off = true; return; } if (tune.off) { tune.off = false; tune.n = 0; tune.at = c.currentTime + 0.3; }
       if (tune.at < c.currentTime) tune.at = c.currentTime + 0.05; const half = 60 / (mood < 1.4 ? 108 : mood < 2.4 ? 94 : 76) / 2;
       while (tune.at < c.currentTime + 0.35) { beat(tune.at, tune.n, mood, pace, half); tune.at += half; tune.n = (tune.n + 1) % (SONG.length * 8); }
     },
     fanfare() { // おいわい: 短いファンファーレのあと、にぎやかな和音で結ぶ
-      const c = ready(); if (!c) return; const t = c.currentTime + 0.05, b = 0.16; [[0, 67], [1, 67], [2, 67], [3, 72], [6, 76], [8, 79], [11, 76], [12, 79], [16, 84]].forEach(([k, m], i, l) => { const d = i === l.length - 1 ? 1.6 : 0.26; for (const [q, p] of [[0, 0.3], [-5, 0.15], [-12, 0.15]]) brass(t + k * b, hz(m + q), p, d); });
+      const c = ready(); if (!c || once(c, 'party', 1)) return; const t = c.currentTime + 0.05, b = 0.16; [[0, 67], [1, 67], [2, 67], [3, 72], [6, 76], [8, 79], [11, 76], [12, 79], [16, 84]].forEach(([k, m], i, l) => { const d = i === l.length - 1 ? 1.6 : 0.26; for (const [q, p] of [[0, 0.3], [-5, 0.15], [-12, 0.15]]) brass(t + k * b, hz(m + q), p, d); });
       const s = t + 24 * b; [[60, 64, 67], [65, 69, 72], [67, 71, 74], [72, 76, 79]].forEach((ch, i) => ch.forEach((m) => { for (const k of [0, 1.5, 2]) if (i < 3 || !k) brass(s + (i * 4 + k) * b * 1.15, hz(m), 0.11, i < 3 ? 0.2 : 2.2); })); [79, 81, 83, 84, 86, 88, 91, 96].forEach((m, i) => tone(s + i * b * 0.9, 'triangle', hz(m), hz(m), 0.004, 0.14, 0.5)); for (let i = 0; i < 16; i++) hiss(s + i * b * 1.15, 'highpass', 5200, 0.6, 0.002, i % 4 ? 0.05 : 0.1, 0.07);
     },
     cheer() { const c = ready(); if (!c) return; const t = c.currentTime; for (let i = 0; i < 22; i++) hiss(t + Math.random() * 2.4, 'bandpass', 1100 + Math.random() * 1500, 1.2, 0.003, 0.1 + Math.random() * 0.08, 0.05); for (let i = 0; i < 5; i++) { const f = 420 + Math.random() * 380; tone(t + i * 0.16, 'triangle', f, f * 1.6, 0.06, 0.09, 0.35); } }, // 拍手と歓声
     rocket() { const c = ready(); if (!c) return; tone(c.currentTime, 'sine', 500, 1500, 0.08, 0.05, 0.5); }, // ヒュー
     boom(big) { const c = ready(); if (!c) return; const t = c.currentTime; tone(t, 'sine', 120, 38, 0.004, big ? 0.6 : 0.34, 0.4); hiss(t, 'lowpass', 700, 0.5, 0.004, big ? 0.5 : 0.28, 0.4); for (let i = 0; i < 9; i++) hiss(t + 0.15 + Math.random() * 0.6, 'highpass', 4200, 0.8, 0.002, 0.07, 0.03); }, // ドーン、パチパチ
-    farewell() { const c = ready(); if (!c) return; const t = c.currentTime; [[0, 76], [0.6, 74], [1.2, 72], [1.8, 67], [2.9, 69], [3.5, 71], [4.1, 72]].forEach(([d, m], i) => { tone(t + d, 'sine', hz(m), hz(m), 0.02, 0.16, i === 6 ? 2.4 : 0.9); tone(t + d, 'sine', hz(m - 12), hz(m - 12), 0.03, 0.1, i === 6 ? 2.4 : 0.9); }); }, // おしまいの音
+    farewell() { const c = ready(); if (!c || once(c, 'bye', 0.7)) return; const t = c.currentTime; [[0, 76], [0.6, 74], [1.2, 72], [1.8, 67], [2.9, 69], [3.5, 71], [4.1, 72]].forEach(([d, m], i) => { tone(t + d, 'sine', hz(m), hz(m), 0.02, 0.16, i === 6 ? 2.4 : 0.9); tone(t + d, 'sine', hz(m - 12), hz(m - 12), 0.03, 0.1, i === 6 ? 2.4 : 0.9); }); }, // おしまいの音
     meet() { const c = ready(); if (!c) return; const t = c.currentTime; for (const [d, l] of [[0, 0.16], [0.24, 0.42]]) for (const f of [466, 587]) tone(t + d, 'triangle', f, f * 0.985, 0.03, 0.13, l); }, // 対向列車のあいさつ
     pass() { const c = ready(); if (!c) return; const t = c.currentTime; hiss(t, 'bandpass', 620, 0.6, 0.18, 0.34, 0.95); hiss(t + 0.1, 'lowpass', 260, 0.6, 0.15, 0.4, 0.9); for (let i = 0; i < 7; i++) hiss(t + 0.1 + i * 0.15, 'lowpass', 480, 0.9, 0.003, 0.2, 0.06); }, // すれ違う音
     plane() { const c = ready(); if (!c) return; const t = c.currentTime, g = env(t, 2.2, 0.035, 2.8), f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420; f.connect(g).connect(out); for (const hzz of [92, 96]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(hzz * 1.08, t); o.frequency.linearRampToValueAtTime(hzz * 0.9, t + 5); o.connect(f); o.start(t); o.stop(t + 5.1); } }, // 飛行機
