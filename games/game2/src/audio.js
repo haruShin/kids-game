@@ -43,6 +43,8 @@ export function createAudio(ctx, volume) { // ctx(): 使えるときだけ Audio
       else { const f = { 帽子の子: 620, リボンの子: 700, おじいさん: 330, 麦わらの人: 480, ねこ: 820, くま: 250, うさぎ: 900, ペンギン: 560 }[kind] * (1 + hi * 0.12); tone(t, 'triangle', f, f * 1.45, 0.02, 0.28, 0.12); tone(t + 0.1, 'triangle', f * 1.45, f * 1.2, 0.02, 0.2, 0.12); }
     },
     splash() { const c = ready(); if (!c) return; const t = c.currentTime; hiss(t, 'lowpass', 900, 0.5, 0.03, 0.75, 0.6); hiss(t + 0.06, 'highpass', 2200, 0.5, 0.1, 0.22, 0.8); tone(t, 'sine', 120, 50, 0.01, 0.6, 0.25); }, // ザブーン
+    shutter() { const c = ready(); if (!c) return; const t = c.currentTime; for (const d of [0, 0.09]) { hiss(t + d, 'highpass', 3200, 0.7, 0.002, 0.5, 0.035); tone(t + d, 'square', 900, 300, 0.002, 0.08, 0.03); } }, // カシャッ
+    lullaby() { const c = ready(); if (!c) return; const t = c.currentTime; [659, 523, 587, 392, 392, 587, 659, 523].forEach((hz, i) => { tone(t + 0.2 + i * 0.42, 'sine', hz, hz, 0.02, 0.2, i % 4 === 3 ? 0.9 : 0.55); tone(t + 0.2 + i * 0.42, 'sine', hz * 2, hz * 2, 0.01, 0.05, 0.4); }); }, // おやすみの音
     knock(n) { const c = ready(); if (!c) return; const t = c.currentTime; tone(t, 'triangle', 240 + n * 45, 90, 0.003, 0.7, 0.13); hiss(t, 'bandpass', 900, 1.5, 0.002, 0.5, 0.08); }, // 岩や木が転がる
     steam() { const c = ready(); if (c) hiss(c.currentTime, 'highpass', 1700, 0.5, 0.08, 0.13, 0.9); }, // 止まったときの、プシュー
     clank() { const c = ready(); if (!c) return; const t = c.currentTime; tone(t, 'sine', 150, 60, 0.003, 0.9, 0.14); for (const [hz, p] of [[1130, 0.2], [1730, 0.15], [2610, 0.08]]) tone(t, 'sine', hz, hz * 0.98, 0.002, p, 0.2); hiss(t, 'bandpass', 1900, 2, 0.002, 0.7, 0.06); hiss(t + 0.07, 'bandpass', 1500, 3, 0.002, 0.16, 0.05); },

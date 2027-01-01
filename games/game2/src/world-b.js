@@ -153,8 +153,9 @@ function buildChunk(n) {
   const here = (x) => x >= x0 && x < x0 + CHUNK;
   if (here(RIVER)) { // 鉄橋
     const z = bend(RIVER), c1 = '#c94f3d';
-    for (const o of [-0.5, 0.5]) { g.box(c1, RIVER, -0.08, z + o, 7, 0.16, 0.1); g.box(c1, RIVER, 0.95, z + o, 5, 0.1, 0.1); for (let i = 0; i <= 5; i++) g.box(c1, RIVER - 2.5 + i, 0.45, z + o, 0.09, 1, 0.09); for (let i = 0; i < 5; i++) g.box('#b34434', RIVER - 2 + i, 0.45, z + o, 1.38, 0.07, 0.06, 0, 0, i % 2 ? -0.78 : 0.78); for (const e of [-1, 1]) g.box(c1, RIVER + e * 3, 0.45, z + o, 1.38, 0.1, 0.1, 0, 0, -e * 0.78); }
-    for (let i = 0; i <= 5; i++) g.box(c1, RIVER - 2.5 + i, 0.95, z, 0.08, 0.08, 1); for (const e of [-1, 1]) g.box('#9b978b', RIVER + e * 1.4, -0.75, z, 0.45, 1.3, 1.1);
+    const T = 1.95, P = 5 / 3, slant = Math.hypot(P, T), lean = Math.atan2(P, T); // 上の鉄骨は、いちばん高い車両（約1.4）の屋根より高くする
+    for (const o of [-0.56, 0.56]) { g.box(c1, RIVER, -0.08, z + o, 7.6, 0.16, 0.1); g.box(c1, RIVER, T, z + o, 5.1, 0.11, 0.1); for (let i = 0; i <= 3; i++) g.box(c1, RIVER - 2.5 + i * P, T / 2, z + o, 0.09, T, 0.09); for (let i = 0; i < 3; i++) g.box('#b34434', RIVER - 2.5 + (i + 0.5) * P, T / 2, z + o, 0.07, slant, 0.05, 0, 0, i % 2 ? -lean : lean); for (const e of [-1, 1]) g.box(c1, RIVER + e * 3.1, T / 2, z + o, 0.1, Math.hypot(1.2, T), 0.1, 0, 0, e * Math.atan2(1.2, T)); }
+    for (let i = 0; i <= 3; i++) g.box(c1, RIVER - 2.5 + i * P, T, z, 0.08, 0.08, 1.12); for (const e of [-1, 1]) g.box('#9b978b', RIVER + e * 1.4, -0.75, z, 0.45, 1.3, 1.1);
   }
   for (const r of ROADS) if (here(r)) { // 踏切の道
     const zb = bend(r); for (let z = zb - 4.2; z < 16; z += 0.6) { const h = (q) => Math.max(ground(r, q), ground(r - 0.7, q), ground(r + 0.7, q)) + 0.05 + (Math.abs(q - zb) < 0.7 ? 0.09 : 0), y1 = h(z), y2 = h(z + 0.6); g.quad('#8b9298', [r - 0.72, y1, z], [r - 0.72, y2, z + 0.6], [r + 0.72, y2, z + 0.6], [r + 0.72, y1, z]); for (const o of [-0.8, 0.8]) g.quad('#ddd6c4', [r + o - 0.08, y1 + 0.02, z], [r + o - 0.08, y2 + 0.02, z + 0.6], [r + o + 0.08, y2 + 0.02, z + 0.6], [r + o + 0.08, y1 + 0.02, z]); if (Math.round(z / 0.6) % 2 && Math.abs(z - zb) > 1.4) g.quad('#ffffff', [r - 0.04, y1 + 0.01, z], [r - 0.04, y2 + 0.01, z + 0.6], [r + 0.04, y2 + 0.01, z + 0.6], [r + 0.04, y1 + 0.01, z]); }
@@ -246,7 +247,7 @@ export function createWorld(scene, { call = false } = {}) { // call=くじらは
   function chunk(i) { if (!chunks[i]) { chunks[i] = buildChunk(i); chunks[i].matrixAutoUpdate = true; scene.add(chunks[i]); } return chunks[i]; }
   let leap = call ? 99 : 0, flip = false;
   return {
-    gates, signs, callWhale() { if (leap < 2.2) return false; leap = 0; flip = !flip; return true; },
+    gates, signs, clouds, callWhale() { if (leap < 2.2) return false; leap = 0; flip = !flip; return true; },
     // 見えそうな区画だけ用意する。1回に作るのは1つまで（最初だけ、まとめて作る）
     update(x, dt, clock, tooted, first) {
       water.position.x = x; clouds.position.x = x + Math.sin(clock * 0.02) * 6; let made = 0; const order = [0, 1, -1, 2, 3, -2, 4];
