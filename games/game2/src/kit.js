@@ -50,6 +50,7 @@ const KIT = (() => {
     e.preventDefault();
     if (!ac) { const C = window.AudioContext || window.webkitAudioContext; if (C) ac = new C(); }
     if (ac && ac.state !== 'running') ac.resume().catch(() => {});
+    if (k.over) return; // おしまいの後は、触っても何も起きない
     guard();
     if (k.paused) return;
     const [x, y] = local(e);
@@ -59,7 +60,7 @@ const KIT = (() => {
     else { k.log.misses++; k.react(x, y); k.sound(220, 0.08); }
   });
   cv.addEventListener('pointermove', (e) => { if (!k.paused) GAME.move(...local(e), e.pointerId); });
-  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => { clearTimeout(adult); GAME.up(...local(e), e.pointerId, t === 'pointercancel'); if (t === 'pointerup') { if (ac && ac.state !== 'running' && !document.hidden) ac.resume().catch(() => {}); wide(); } });
+  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => { clearTimeout(adult); GAME.up(...local(e), e.pointerId, t === 'pointercancel'); if (t === 'pointerup') { if (ac && ac.state !== 'running' && !document.hidden) ac.resume().catch(() => {}); if (!k.over) wide(); } });
   for (const t of ['contextmenu', 'dblclick', 'gesturestart', 'selectstart']) document.addEventListener(t, (e) => e.preventDefault());
   /* --- うっかり画面を離れないための守り --- */
   // 全画面にできる端末では全画面にする。端をなぞっても、1回目はバーが出るだけになる（iPhoneにはこの機能がない）
@@ -70,7 +71,7 @@ const KIT = (() => {
   // 「戻る」は1回目を受け流す。2秒以内にもう一度戻ると、本当に戻る
   let guarded = false, back = -9999;
   function guard() { if (guarded) return; guarded = true; try { history.pushState({ stay: 1 }, ''); } catch { /* 使えない端末では何もしない */ } }
-  window.addEventListener('popstate', () => { const now = performance.now(); if (now - back < 2000) { history.back(); return; } back = now; guarded = false; guard(); guarded = false; });
+  window.addEventListener('popstate', () => { const now = performance.now(); if (now - back < 2000 || k.over) { history.back(); return; } back = now; guarded = false; guard(); guarded = false; });
   // 端から始まる指は、ブラウザの「戻る・進む」に渡さない
   document.addEventListener('touchstart', (e) => { const x = e.touches[0].clientX; if (x < 30 || x > window.innerWidth - 30) e.preventDefault(); }, { passive: false });
   document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
