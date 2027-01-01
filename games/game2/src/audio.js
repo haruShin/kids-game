@@ -34,13 +34,16 @@ export function createAudio(ctx, volume) { // ctx(): 使えるときだけ Audio
     squeal(speed) { const c = ready(); if (!c) return; const t = c.currentTime, p = Math.min(0.09, speed * 0.02); hiss(t, 'bandpass', 2700, 16, 0.05, p * 3, 0.4); tone(t, 'sine', 2350, 2050, 0.05, p * 0.35, 0.35); },
     // ぽすん: 席に座る。続けて乗るほど、音の高さが上がる
     plop(n) { const c = ready(); if (!c) return; const t = c.currentTime, f = 392 * 2 ** ([0, 2, 4, 7, 9, 12, 14, 16][n % 8] / 12); tone(t, 'sine', 210, 90, 0.004, 0.6, 0.12); hiss(t, 'lowpass', 700, 0.6, 0.004, 0.25, 0.07); tone(t + 0.03, 'triangle', f, f * 1.01, 0.006, 0.3, 0.26); },
-    // 声のかわり: 人は「わっ」、ひつじは「メェ」、物はコトン
+    // 声のかわり: 人は「わっ」、動物は鳴き声、物はコトン
     voice(kind, hi = 0) {
       const c = ready(); if (!c) return; const t = c.currentTime;
-      if (kind === 'ひつじ') { const o = c.createOscillator(), a = c.createGain(), l = c.createOscillator(), d = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.setValueAtTime(430, t); o.frequency.linearRampToValueAtTime(350, t + 0.42); l.frequency.value = 11; d.gain.value = 26; l.connect(d).connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.2; a.gain.setValueAtTime(0.0001, t); a.gain.linearRampToValueAtTime(0.3, t + 0.04); a.gain.exponentialRampToValueAtTime(0.0001, t + 0.45); o.connect(f).connect(a).connect(out); o.start(t); l.start(t); o.stop(t + 0.5); l.stop(t + 0.5); }
-      else if (kind === 'はこ' || kind === 'かぼちゃ') tone(t, 'triangle', 260, 180, 0.004, 0.35, 0.09);
-      else { const f = { 帽子の子: 620, リボンの子: 700, おじいさん: 330, 麦わらの人: 480 }[kind] * (1 + hi * 0.12); tone(t, 'triangle', f, f * 1.45, 0.02, 0.28, 0.12); tone(t + 0.1, 'triangle', f * 1.45, f * 1.2, 0.02, 0.2, 0.12); }
+      const beast = { ひつじ: [430, 350, 11, 26, 0.45, 1100], うし: [150, 112, 5, 5, 0.95, 620], にわとり: [620, 1050, 17, 130, 0.38, 1700] }[kind]; // 高さの始まりと終わり、ふるえの速さと深さ、長さ、こもり方
+      if (beast) { const [f0, f1, hz, deep, len, tone1] = beast, o = c.createOscillator(), a = c.createGain(), l = c.createOscillator(), d = c.createGain(), f = c.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f0 * (1 + hi * 0.06), t); o.frequency.linearRampToValueAtTime(f1, t + len); l.frequency.value = hz; d.gain.value = deep; l.connect(d).connect(o.frequency); f.type = 'bandpass'; f.frequency.value = tone1; f.Q.value = 1.1; a.gain.setValueAtTime(0.0001, t); a.gain.linearRampToValueAtTime(0.34, t + 0.05); a.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(f).connect(a).connect(out); o.start(t); l.start(t); o.stop(t + len + 0.05); l.stop(t + len + 0.05); }
+      else if (['はこ', 'かぼちゃ', 'りんご', 'ケーキ', 'たまご'].includes(kind)) tone(t, 'triangle', 260, 180, 0.004, 0.35, 0.09);
+      else { const f = { 帽子の子: 620, リボンの子: 700, おじいさん: 330, 麦わらの人: 480, ねこ: 820, くま: 250, うさぎ: 900, ペンギン: 560 }[kind] * (1 + hi * 0.12); tone(t, 'triangle', f, f * 1.45, 0.02, 0.28, 0.12); tone(t + 0.1, 'triangle', f * 1.45, f * 1.2, 0.02, 0.2, 0.12); }
     },
+    splash() { const c = ready(); if (!c) return; const t = c.currentTime; hiss(t, 'lowpass', 900, 0.5, 0.03, 0.75, 0.6); hiss(t + 0.06, 'highpass', 2200, 0.5, 0.1, 0.22, 0.8); tone(t, 'sine', 120, 50, 0.01, 0.6, 0.25); }, // ザブーン
+    knock(n) { const c = ready(); if (!c) return; const t = c.currentTime; tone(t, 'triangle', 240 + n * 45, 90, 0.003, 0.7, 0.13); hiss(t, 'bandpass', 900, 1.5, 0.002, 0.5, 0.08); }, // 岩や木が転がる
     steam() { const c = ready(); if (c) hiss(c.currentTime, 'highpass', 1700, 0.5, 0.08, 0.13, 0.9); }, // 止まったときの、プシュー
     clank() { const c = ready(); if (!c) return; const t = c.currentTime; tone(t, 'sine', 150, 60, 0.003, 0.9, 0.14); for (const [hz, p] of [[1130, 0.2], [1730, 0.15], [2610, 0.08]]) tone(t, 'sine', hz, hz * 0.98, 0.002, p, 0.2); hiss(t, 'bandpass', 1900, 2, 0.002, 0.7, 0.06); hiss(t + 0.07, 'bandpass', 1500, 3, 0.002, 0.16, 0.05); },
   };

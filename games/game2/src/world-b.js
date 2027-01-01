@@ -206,11 +206,13 @@ function ferris(scene) { // 観覧車: 輪は回り、かごは水平のまま
   const base = new THREE.Group(), rot = ring.mesh(), cabs = []; rot.position.y = y; base.add(legs.mesh(), rot); for (let i = 0; i < N; i++) { const c = new Geo(), h = hue[i % 5]; c.stand(h, 0, -0.66, 0, 0.62, 0.3, 0.5); c.box('#dff3fb', 0, -0.25, 0, 0.56, 0.26, 0.44); c.put('cone', h, 0, -0.02, 0, 0.86, 0.26, 0.86); const m = c.mesh(); cabs.push(m); base.add(m); } scene.add(base); const y0 = ground(WHEEL.x, z);
   return { turn(x, t) { base.position.set(x, y0, z); rot.rotation.z = t * 0.3; cabs.forEach((c, i) => { const a = t * 0.3 + (i / N) * Math.PI * 2; c.position.set(Math.cos(a) * r, y + Math.sin(a) * r, 0); }); } };
 }
-function whaleShape(g, s = 1) { const c = '#3f7fb5'; g.put('ball', c, 0, 0, 0, 2.6 * s, 1.25 * s, 1.25 * s).put('ball', '#eef6fa', 0.16 * s, -0.16 * s, 0, 2.2 * s, 1.02 * s, 1.1 * s).put('cone', c, -1.35 * s, 0.12 * s, 0, 0.6 * s, 1.1 * s, 0.5 * s, 0, 0, 1.35); for (const o of [-1, 1]) g.put('ball', c, -1.85 * s, 0.34 * s, o * 0.34 * s, 0.42 * s, 0.13 * s, 0.75 * s, o * 0.5).put('ball', c, 0.3 * s, -0.36 * s, o * 0.66 * s, 0.6 * s, 0.1 * s, 0.4 * s, o * 0.5, o * 0.5).put('ball', '#ffffff', 0.85 * s, 0.14 * s, o * 0.47 * s, 0.17 * s, 0.19 * s, 0.1 * s).put('ball', '#1d2730', 0.88 * s, 0.14 * s, o * 0.51 * s, 0.1 * s, 0.12 * s, 0.07 * s); return g; }
+export function whaleShape(g, s = 1) { const c = '#3f7fb5'; g.put('ball', c, 0, 0, 0, 2.6 * s, 1.25 * s, 1.25 * s).put('ball', '#eef6fa', 0.16 * s, -0.16 * s, 0, 2.2 * s, 1.02 * s, 1.1 * s).put('cone', c, -1.35 * s, 0.12 * s, 0, 0.6 * s, 1.1 * s, 0.5 * s, 0, 0, 1.35); for (const o of [-1, 1]) g.put('ball', c, -1.85 * s, 0.34 * s, o * 0.34 * s, 0.42 * s, 0.13 * s, 0.75 * s, o * 0.5).put('ball', c, 0.3 * s, -0.36 * s, o * 0.66 * s, 0.6 * s, 0.1 * s, 0.4 * s, o * 0.5, o * 0.5).put('ball', '#ffffff', 0.85 * s, 0.14 * s, o * 0.47 * s, 0.17 * s, 0.19 * s, 0.1 * s).put('ball', '#1d2730', 0.88 * s, 0.14 * s, o * 0.51 * s, 0.1 * s, 0.12 * s, 0.07 * s); return g; }
 function bigWhale(scene) { // ときどき海から跳ねる。汽笛でも跳ねる
   const m = whaleShape(new Geo(), 1.35).mesh(), drops = []; scene.add(m); for (let i = 0; i < 14; i++) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.16 + (i % 3) * 0.06, 8, 6), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#9fc9dc' })); scene.add(d); drops.push(d); }
   const splash = (x, u) => drops.forEach((d, i) => { const a = (i / 14) * TAU, q = u * (1.2 + (i % 4) * 0.25); d.visible = u > 0 && u < 1; d.position.set(x + Math.cos(a) * q * 1.3, -0.45 + Math.sin(u * Math.PI) * (1.1 + (i % 3) * 0.5), WHALE.z + Math.sin(a) * q); });
-  return { leap(x, u) { m.visible = u < 1; const q = u * 2 - 1, X = x + q * 3.2; m.position.set(X, 2.5 - q * q * 4.6, WHALE.z); m.rotation.z = -q * 0.95; splash(u < 0.55 ? x - 2.5 : x + 2.5, u < 0.55 ? (u - 0.1) / 0.4 : (u - 0.86) / 0.45); } };
+  return { rest(x, t) { // 呼ばれるまでは、背中だけ出して浮かび、ときどき潮を吹く
+    m.visible = true; m.position.set(x, -1.02 + Math.sin(t * 1.3) * 0.1, WHALE.z); m.rotation.z = Math.sin(t * 0.9) * 0.05; const u = (t % 2.6) / 1.1; drops.forEach((d, i) => { d.visible = i < 6 && u < 1; if (d.visible) d.position.set(x + 0.35 + (i - 2.5) * 0.12 * u * 2, -0.15 + Math.sin(u * Math.PI) * (0.9 - Math.abs(i - 2.5) * 0.12), WHALE.z + (i % 2) * 0.1); });
+  }, flip(x, u) { this.leap(x, u); m.rotation.z -= TAU * smooth(0.12, 0.88, u); }, leap(x, u) { m.visible = u < 1; const q = u * 2 - 1, X = x + q * 3.2; m.position.set(X, 2.5 - q * q * 4.6, WHALE.z); m.rotation.z = -q * 0.95; splash(u < 0.55 ? x - 2.5 : x + 2.5, u < 0.55 ? (u - 0.1) / 0.4 : (u - 0.86) / 0.45); } };
 }
 function makeSigns(scene) { // 分かれ道の先に、その道で会えるものの模型を立てる。[駅][道]
   const plate = (g) => { g.stand('#8a5a3b', 0, -0.4, 0, 0.14, 1.1, 0.14); g.stand('#ffffff', 0, 0.68, 0, 1.3, 0.1, 0.95); return g; }, Y = 0.78;
@@ -222,7 +224,7 @@ function makeSigns(scene) { // 分かれ道の先に、その道で会えるも�
   return [[tunnel, snow], [cross, wheel], [palm, whale]].map((two, k) => two.map((draw, r) => { const g = plate(new Geo()); draw(g); const m = g.mesh(), x = k * LEG + (r ? 12.2 : 13.2), z = bend(x, r) + (r ? -2.1 : 2.2); m.position.set(x, ground(x, z), z); scene.add(m); const own = new Geo(); draw(own); const badge = own.mesh(); badge.castShadow = badge.receiveShadow = false; badge.geometry.computeBoundingBox(); const c = badge.geometry.boundingBox.getCenter(new THREE.Vector3()), size = badge.geometry.boundingBox.getSize(new THREE.Vector3()); badge.geometry.translate(-c.x, -c.y, -c.z); return { m, x, z, badge, big: Math.max(size.x, size.y) }; })); // badge=画面の手前に浮かべる、行き先の札
 }
 
-export function createWorld(scene) {
+export function createWorld(scene, { call = false } = {}) { // call=くじらは、呼ばれたときだけ跳ねる
   const chunks = [], live = [], total = SPAN / CHUNK;
   const water = new THREE.Mesh(new THREE.PlaneGeometry(260, 160), new THREE.MeshLambertMaterial({ color: '#4fb6da' })); water.rotation.x = -Math.PI / 2; water.position.y = -0.45; water.receiveShadow = true; scene.add(water);
   for (let s = 0; s < 3; s++) for (let i = 0; i < 9; i++) { const r = rand(i, s, 7), m = person(r); live.push({ m, x: s * LEG - 9.2 + i * 1.35 + rand(i, s) * 0.5, y: 0.27, z: -1.0 - rand(i, s, 1) * 0.35, r }); }
@@ -242,9 +244,9 @@ export function createWorld(scene) {
     return o;
   });
   function chunk(i) { if (!chunks[i]) { chunks[i] = buildChunk(i); chunks[i].matrixAutoUpdate = true; scene.add(chunks[i]); } return chunks[i]; }
-  let leap = 0;
+  let leap = call ? 99 : 0, flip = false;
   return {
-    gates, signs,
+    gates, signs, callWhale() { if (leap < 2.2) return false; leap = 0; flip = !flip; return true; },
     // 見えそうな区画だけ用意する。1回に作るのは1つまで（最初だけ、まとめて作る）
     update(x, dt, clock, tooted, first) {
       water.position.x = x; clouds.position.x = x + Math.sin(clock * 0.02) * 6; let made = 0; const order = [0, 1, -1, 2, 3, -2, 4];
@@ -253,7 +255,7 @@ export function createWorld(scene) {
       chunks.forEach((c) => { c.position.x = near(c.userData.x, x) - c.userData.x; c.visible = Math.abs(c.position.x + c.userData.x - x) < 66; });
       for (const o of live) { const X = near(o.x, x); o.m.visible = Math.abs(X - x) < 26; if (o.m.visible) o.m.position.set(X, o.y + (tooted < 0.9 ? Math.abs(Math.sin((tooted / 0.9) * Math.PI * 2 + o.r)) * 0.28 : 0), o.z); }
       wheel.turn(near(WHEEL.x, x), clock);
-      leap += dt; if (leap > 5.5 || (leap > 2.6 && tooted < 0.3)) leap = 0; whale.leap(near(WHALE.x, x), leap / 2.2);
+      leap += dt; if (!call && (leap > 5.5 || (leap > 2.6 && tooted < 0.3))) leap = 0; if (call && leap > 3.1) whale.rest(near(WHALE.x, x), clock); else whale[call && !flip ? 'flip' : 'leap'](near(WHALE.x, x), leap / 2.2);
       for (const o of gates) {
         const X = near(o.x, x), dx = X - o.x;
         for (const b of o.bars) { b.position.x = b.userData.x + dx; b.position.z = b.userData.z; b.rotation.z = b.userData.e * (1 - o.down) * 1.35; }
