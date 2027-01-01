@@ -47,7 +47,7 @@ const GAME = (() => {
   function move(x, y, id) { if (drag?.pid !== id) return; drag.x = x; drag.y = y; if (!drag.on && Math.hypot(x - drag.x0, y - drag.y0) > 9) { drag.on = true; if (drag.from) { load = RULES.settle(load.filter((p) => p !== drag.from)); plan = null; } } }
   function up(x, y, id, cancel) {
     if (drag?.pid !== id) return; const d = drag, a = aim(); drag = null; if (cancel) return;
-    if (!d.from && slot(x, y) === d.n) { cargo[d.n].rot = (cargo[d.n].rot + 1) % 4; KIT.react(x, y, INK, 4); SOUND.back(); return; } // その場で離したら、向きを変える
+    if (!d.from && !a && inside(L.slots[d.n], x, y, 24)) { cargo[d.n].rot = (cargo[d.n].rot + 1) % 4; KIT.react(x, y, INK, 4); SOUND.back(); return; } // その場で離したら、向きを変える
     if (!d.on) return; if (!a || a.y < 0) { SOUND.back(); return; }
     load = RULES.put(load, d.id, d.rot, a.col, d.n); const m = CARGO[d.id].mass; SOUND.thud(m); vt += (a.col + RULES.wide(a.c) / 2 - W / 2) * m * 0.02; KIT.react(L.left + (a.col + RULES.wide(a.c) / 2) * L.c, L.floor - a.y * L.c, GOLD, 4 + m);
     const p = load.at(-1); p.fall = 1; if (RULES.broken(load).length) { SOUND.crash(); pops.push({ x: L.cx, y: L.bin.y + L.c, s: 'ガラスが割れる積み方', t: -0.5, color: BAD, size: 17 }); }
@@ -128,7 +128,7 @@ const GAME = (() => {
   function hint() {
     if (phase === 'end') return { type: 'tap', ...mid(L.go) }; if (phase !== 'plan' || drag) return null;
     const same = plan && load.every((p, i) => plan[i]?.n === p.n && String(plan[i].c) === String(p.c));
-    if (!same) { const rest = cargo.filter((c) => !on(c.n)), s = RULES.solve(load, rest, dir, force, TUNING.limit, rnd, 120); plan = s.v > RULES.run(load, dir, force, TUNING.limit).total ? s.load : [...load]; }
+    if (!same) { const rest = cargo.filter((c) => !on(c.n)), s = RULES.solve(load, rest, dir, force, TUNING.limit, rnd, 120, 0.8); plan = s.v > RULES.run(load, dir, force, TUNING.limit).total ? s.load : [...load]; }
     const p = plan[load.length]; if (!p) return { type: 'tap', ...mid(L.go) };
     const r = mid(L.slots[p.n]); if (String(RULES.cells(p.id, cargo[p.n].rot)) !== String(RULES.cells(p.id, p.rot))) return { type: 'tap', ...r };
     const a = Math.min(...p.c.map((q) => q[0])), b = Math.max(...p.c.map((q) => q[0])) + 1; return { type: 'drag', from: r, to: { x: L.left + ((a + b) / 2) * L.c, y: L.floor - (L.c * H) / 2 } };

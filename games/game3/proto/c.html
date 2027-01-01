@@ -21,16 +21,16 @@
 /* ========== TUNING: 調整する数値。触ったあとの修正は、まずここだけで試す ========== */
 const TUNING = {
   age: 18,           // 対象年齢（いちばん下）。触れる範囲の大きさが決まる
-  legs: 8,           // 何区間で終わるか
-  curve: [0.15, 0.3, 0.4, 0.5, 0.55, 0.6, 0.7, 0.8], // 区間ごとのカーブのきつさ
-  quota: [0.68, 0.75, 0.81, 0.86, 0.9, 0.93, 0.96, 0.98], // 目標。いちばん良い積み方の何割か
+  legs: 6,           // 何区間で終わるか
+  curve: [0.15, 0.3, 0.45, 0.55, 0.68, 0.8], // 区間ごとのカーブのきつさ
+  quota: [0.68, 0.77, 0.85, 0.9, 0.94, 0.98], // 目標。いちばん良い積み方の何割か
   purse: 20,         // はじめの貯金
   limit: 0.9,         // これ以上かたむくと荷崩れする
   hintAfter: 6,      // 何秒触られなければ、荷物をゆらすか
   volume: 0.25,      // 音の大きさ（0〜1）
   lift: 54,          // 持ち上げた荷物を、指よりどれだけ上に見せるか
-  ride: 2.2,         // カーブを曲がる秒数
-  tally: 1.3,        // 売上を目標と比べて見せる秒数
+  ride: 1.8,         // カーブを曲がる秒数
+  tally: 1.2,        // 売上を目標と比べて見せる秒数
 };
 
 /* ========== KIT: 共通の土台。原則さわらない ========== */
@@ -215,9 +215,9 @@ const RULES = (() => {
     const bad = broken(load).filter((p) => left.includes(p)), total = left.reduce((s, p) => s + (bad.includes(p) ? 0 : CARGO[p.id].value), 0);
     return { total, left, fell, bad, lean: first };
   }
-  // でたらめに積む。残りの荷物 [{id,n}] を、入るだけ載せる
-  function shuffle(load, rest, rnd) { const a = [...rest]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } for (const p of a) { if (rnd() < 0.12) continue; for (let k = 0; k < 4; k++) { const rot = Math.floor(rnd() * 4), col = Math.floor(rnd() * (W - wide(cells(p.id, rot)) + 1)), u = put(load, p.id, rot, col, p.n); if (u) { load = u; break; } } } return load; }
-  function solve(load, rest, dir, force, limit, rnd, tries) { let top = null; for (let i = 0; i < tries; i++) { const u = shuffle(load, rest, rnd), v = run(u, dir, force, limit).total; if (!top || v > top.v) top = { v, load: u }; } return top; }
+  // でたらめに積む。残りの荷物 [{id,n}] を、入るだけ載せる。keep: 今の向きのまま積もうとする割合（向きを変える手間を減らす）
+  function shuffle(load, rest, rnd, keep) { const a = [...rest]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } for (const p of a) { if (rnd() < 0.12) continue; for (let k = 0; k < 4; k++) { const rot = keep && rnd() < keep ? p.rot : Math.floor(rnd() * 4), col = Math.floor(rnd() * (W - wide(cells(p.id, rot)) + 1)), u = put(load, p.id, rot, col, p.n); if (u) { load = u; break; } } } return load; }
+  function solve(load, rest, dir, force, limit, rnd, tries, keep = 0) { let top = null; for (let i = 0; i < tries; i++) { const u = shuffle(load, rest, rnd, keep), v = run(u, dir, force, limit).total; if (!top || v > top.v) top = { v, load: u }; } return top; }
   function cargo(rnd) { const pool = [...IDS], out = []; while (out.length < 8) out.push({ id: pool.splice(Math.floor(rnd() * pool.length), 1)[0], rot: 0, n: out.length }); return out; }
   return { W, H, CARGO, IDS, cells, wide, drop, put, settle, weight, lean, broken, run, solve, cargo };
 })();
@@ -271,7 +271,7 @@ const GAME = (() => {
   function move(x, y, id) { if (drag?.pid !== id) return; drag.x = x; drag.y = y; if (!drag.on && Math.hypot(x - drag.x0, y - drag.y0) > 9) { drag.on = true; if (drag.from) { load = RULES.settle(load.filter((p) => p !== drag.from)); plan = null; } } }
   function up(x, y, id, cancel) {
     if (drag?.pid !== id) return; const d = drag, a = aim(); drag = null; if (cancel) return;
-    if (!d.from && slot(x, y) === d.n) { cargo[d.n].rot = (cargo[d.n].rot + 1) % 4; KIT.react(x, y, INK, 4); SOUND.back(); return; } // その場で離したら、向きを変える
+    if (!d.from && !a && inside(L.slots[d.n], x, y, 24)) { cargo[d.n].rot = (cargo[d.n].rot + 1) % 4; KIT.react(x, y, INK, 4); SOUND.back(); return; } // その場で離したら、向きを変える
     if (!d.on) return; if (!a || a.y < 0) { SOUND.back(); return; }
     load = RULES.put(load, d.id, d.rot, a.col, d.n); const m = CARGO[d.id].mass; SOUND.thud(m); vt += (a.col + RULES.wide(a.c) / 2 - W / 2) * m * 0.02; KIT.react(L.left + (a.col + RULES.wide(a.c) / 2) * L.c, L.floor - a.y * L.c, GOLD, 4 + m);
     const p = load.at(-1); p.fall = 1; if (RULES.broken(load).length) { SOUND.crash(); pops.push({ x: L.cx, y: L.bin.y + L.c, s: 'ガラスが割れる積み方', t: -0.5, color: BAD, size: 17 }); }
@@ -352,7 +352,7 @@ const GAME = (() => {
   function hint() {
     if (phase === 'end') return { type: 'tap', ...mid(L.go) }; if (phase !== 'plan' || drag) return null;
     const same = plan && load.every((p, i) => plan[i]?.n === p.n && String(plan[i].c) === String(p.c));
-    if (!same) { const rest = cargo.filter((c) => !on(c.n)), s = RULES.solve(load, rest, dir, force, TUNING.limit, rnd, 120); plan = s.v > RULES.run(load, dir, force, TUNING.limit).total ? s.load : [...load]; }
+    if (!same) { const rest = cargo.filter((c) => !on(c.n)), s = RULES.solve(load, rest, dir, force, TUNING.limit, rnd, 120, 0.8); plan = s.v > RULES.run(load, dir, force, TUNING.limit).total ? s.load : [...load]; }
     const p = plan[load.length]; if (!p) return { type: 'tap', ...mid(L.go) };
     const r = mid(L.slots[p.n]); if (String(RULES.cells(p.id, cargo[p.n].rot)) !== String(RULES.cells(p.id, p.rot))) return { type: 'tap', ...r };
     const a = Math.min(...p.c.map((q) => q[0])), b = Math.max(...p.c.map((q) => q[0])) + 1; return { type: 'drag', from: r, to: { x: L.left + ((a + b) / 2) * L.c, y: L.floor - (L.c * H) / 2 } };

@@ -43,9 +43,9 @@ const RULES = (() => {
     const bad = broken(load).filter((p) => left.includes(p)), total = left.reduce((s, p) => s + (bad.includes(p) ? 0 : CARGO[p.id].value), 0);
     return { total, left, fell, bad, lean: first };
   }
-  // でたらめに積む。残りの荷物 [{id,n}] を、入るだけ載せる
-  function shuffle(load, rest, rnd) { const a = [...rest]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } for (const p of a) { if (rnd() < 0.12) continue; for (let k = 0; k < 4; k++) { const rot = Math.floor(rnd() * 4), col = Math.floor(rnd() * (W - wide(cells(p.id, rot)) + 1)), u = put(load, p.id, rot, col, p.n); if (u) { load = u; break; } } } return load; }
-  function solve(load, rest, dir, force, limit, rnd, tries) { let top = null; for (let i = 0; i < tries; i++) { const u = shuffle(load, rest, rnd), v = run(u, dir, force, limit).total; if (!top || v > top.v) top = { v, load: u }; } return top; }
+  // でたらめに積む。残りの荷物 [{id,n}] を、入るだけ載せる。keep: 今の向きのまま積もうとする割合（向きを変える手間を減らす）
+  function shuffle(load, rest, rnd, keep) { const a = [...rest]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } for (const p of a) { if (rnd() < 0.12) continue; for (let k = 0; k < 4; k++) { const rot = keep && rnd() < keep ? p.rot : Math.floor(rnd() * 4), col = Math.floor(rnd() * (W - wide(cells(p.id, rot)) + 1)), u = put(load, p.id, rot, col, p.n); if (u) { load = u; break; } } } return load; }
+  function solve(load, rest, dir, force, limit, rnd, tries, keep = 0) { let top = null; for (let i = 0; i < tries; i++) { const u = shuffle(load, rest, rnd, keep), v = run(u, dir, force, limit).total; if (!top || v > top.v) top = { v, load: u }; } return top; }
   function cargo(rnd) { const pool = [...IDS], out = []; while (out.length < 8) out.push({ id: pool.splice(Math.floor(rnd() * pool.length), 1)[0], rot: 0, n: out.length }); return out; }
   return { W, H, CARGO, IDS, cells, wide, drop, put, settle, weight, lean, broken, run, solve, cargo };
 })();
