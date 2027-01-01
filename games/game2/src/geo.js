@@ -17,6 +17,8 @@ const SHAPE = {
 const ROUGH = { rock: flat(new THREE.IcosahedronGeometry(0.5, 0)), ball: even(new THREE.SphereGeometry(0.5, 7, 5)), tube: even(new THREE.CylinderGeometry(0.5, 0.5, 1, 8)), post: even(new THREE.CylinderGeometry(0.5, 0.5, 1, 5)) }; // 小さくて細かく見えない物用
 const M = new THREE.Matrix4(), N = new THREE.Matrix3(), Q = new THREE.Quaternion(), EU = new THREE.Euler(), P = new THREE.Vector3(), S = new THREE.Vector3(), V = new THREE.Vector3(), C = new THREE.Color();
 export const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+export const GLOW = { value: 0 }; // 夜に、明るい黄色で塗った所（窓・ランプ）だけが光る強さ
+material.onBeforeCompile = (s) => { s.uniforms.uGlow = GLOW; s.fragmentShader = 'uniform float uGlow;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * uGlow * step(0.95, vColor.r) * step(0.75, vColor.g) * step(vColor.b, 0.5);'); };
 
 export class Geo {
   constructor() { this.p = []; this.n = []; this.c = []; this.fine = 0; } // fineより小さい丸い物は、粗い形で済ませる
