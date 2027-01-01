@@ -1,4 +1,4 @@
-/* ========== GAME 試作a: 駅で人や荷物を乗せ、次の駅で降ろす。組み立て・連結・運転は game1 と同じ ========== */
+/* ========== GAME 試作a: 駅で人や荷物を乗せて走る。着いても乗ったままで、そのまま次の駅へ走れる。組み立て・連結・運転は game1 と同じ ========== */
 const GAME = (() => {
   const LAST = STEPS.length, FOV = 42;
   // phase: board=人や荷物を乗せる / alight=降りる / build=部品を選ぶ / built=機関車の完成。貨車へ進むボタンを待つ / off=取り外す / ready=車両を選ぶ。出発もできる / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=運転 / stop=駅に着く
@@ -155,15 +155,17 @@ const GAME = (() => {
     hops = hops.filter((h) => !h.done);
     for (const l of leaving) { l.t += dt; l.o.scale.setScalar(Math.max(0.001, 1 - l.t / 0.35)); if (l.t > 0.35) world3.remove(l.o); } leaving = leaving.filter((l) => l.t <= 0.35);
   }
-  /* --- 降りる。1人ずつ手前のホームへ飛び降り、並んで手を振る --- */
-  function arrive() { phase = 'alight'; t = 0; gap = 0; chain = 0; waitOut = cars.flatMap((c) => c.riders.map((r, i) => ({ r, c, i }))); }
+  /* --- 着いたら、乗ったまま喜ぶ。降りるのは「降りて乗せかえ」を押したときだけ --- */
+  function arrive() { scene = 'end'; phase = 'stop'; t = 0; tooted = 0; KIT.log.finished++; save(); KIT.sound(523, 0.7, 'sine', 1.01); cars.flatMap((c) => c.riders).slice(0, 1).forEach((r) => sound.voice(r.kind)); }
+  // 1人ずつ手前のホームへ飛び降り、並んで手を振る
+  function getOff() { phase = 'alight'; t = 0; gap = 0; chain = 0; waitOut = cars.flatMap((c) => c.riders.map((r, i) => ({ r, c, i }))); boardedNow = waitOut.length; }
   function alight(dt) {
     gap += dt; const step = Math.min(0.17, 4 / Math.max(1, boardedNow));
     if (t > 0.5 && waitOut.length && gap > step) {
       gap = 0; const { r, c, i } = waitOut.shift(); c.squash = 0.1; world3.attach(r.o); r.o.m.geometry = rider(r.kind).stand; r.o.m.position.y = 0; const sx = c.obj.position.x + [-0.32, 0, 0.32][i % 3] + (Math.random() - 0.5) * 0.08;
       out.push({ o: r.o, kind: r.kind, t: 0, p: r.o.position.clone(), q: V3(sx, 0.11, (i < 3 ? 0.98 : 1.5) + (Math.random() - 0.5) * 0.16), s: r.o.scale.x, r: Math.random() * 6, down: false }); sound.voice(r.kind, chain % 3); if (!waitOut.length) cars.forEach((k) => { k.riders = []; });
     }
-    if (!waitOut.length && out.every((p) => p.down) && t > 0.6 + (out.length ? 0.9 : 0)) { scene = 'end'; phase = 'stop'; t = 0; KIT.log.finished++; save(); KIT.sound(523, 0.7, 'sine', 1.01); }
+    if (!waitOut.length && out.every((p) => p.down) && t > 0.6 + (out.length ? 0.9 : 0)) toBoard();
   }
   let boardedNow = 1;
   function stroll(dt) { for (const p of out) { p.t += dt; if (!p.down && p.t >= TUNING.hopTime) { p.down = true; sparkle(project(p.o.position), '#ffd166'); sound.plop(chain++); } } }
@@ -186,7 +188,7 @@ const GAME = (() => {
   const inside = (r, x, y, m = 0) => x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m;
   const pedals = () => [{ x: L.l + L.S / 2, y: L.yb }, { x: L.l + L.S * 1.5, y: L.yb }, { x: L.xr, y: L.yb }, { x: L.l + L.S / 2, y: Math.min(L.top + L.S / 2, L.yb - L.S) }];
   const controls = () => ['ブレーキ', '汽笛', 'アクセル', '駅へ戻る'].map((id, i) => box(id, pedals()[i]));
-  const ends = () => ['つなぎ直す', '乗せる', '組み立て直す'].map((id, i) => box(id, { x: KIT.w / 2 + (i - 1) * L.S * 1.15, y: L.yb }));
+  const ends = () => ['つなぎ直す', 'そのまま出発', '降りて乗せかえ'].map((id, i) => box(id, { x: KIT.w / 2 + (i - 1) * L.S * 1.15, y: L.yb }));
   const goalPoint = () => phase === 'board' ? board4() : pointAt(joint()).add(yard ? V3(0, 0.4, 0) : V3(1, 0.55, 0));
   const board4 = () => { const g = held ?? queue.find((q) => q?.demo) ?? queue.find((q) => settledQ(q) && open(q.type).length), c = (g && open(g.type)[0]) ?? cars[0]; return V3(0, 0.6, 0).add(c.obj.position); }; // 次に乗せる車両
   const aim = () => { const p = project(goalPoint()), h = L.S / 2; return { x: Math.max(L.l + h, Math.min(L.xr - L.S, p.x)), y: Math.max(h, Math.min(L.low - h, p.y)) }; }; // 運ぶ先。画面からはみ出さない
@@ -242,7 +244,7 @@ const GAME = (() => {
     const tail = xAt(pos - cars.length - 1); let ring = false;
     for (const g of world.gates) { const r = near(g.x, x), shut = x > r - 8 && tail < r + 0.8; g.down = Math.max(0, Math.min(1, g.down + (shut ? 1.4 : -1.4) * dt)); if (tail > r + 0.8 && g.down === 0) g.go += dt; ring ||= shut; }
     if (ring && clock >= bellAt) { sound.bell(); bellAt = clock + 0.45; }
-    if (goal - pos < 0.004) { v = throttle = 0; here++; sound.steam(); arrive(); boardedNow = waitOut.length; }
+    if (goal - pos < 0.004) { v = throttle = 0; here++; sound.steam(); arrive(); }
   }
 
   const ease = (u) => u * u * (3 - 2 * u), TILT = new THREE.Quaternion(), EU = new THREE.Euler(), ONE = new THREE.Quaternion();
@@ -329,13 +331,14 @@ const GAME = (() => {
     pause: (g) => { for (const x of [-0.2, 0.2]) { g.beginPath(); g.roundRect(x - 0.11, -0.38, 0.22, 0.76, 0.06); g.fill(); } },
     horn: (g) => { g.beginPath(); g.moveTo(-0.5, -0.12); g.lineTo(-0.28, -0.12); g.lineTo(0.04, -0.36); g.lineTo(0.04, 0.36); g.lineTo(-0.28, 0.12); g.lineTo(-0.5, 0.12); g.closePath(); g.fill(); g.stroke(); for (const r of [0.24, 0.46]) { g.beginPath(); g.arc(0.08, 0, r, -0.7, 0.7); g.stroke(); } },
     board: (g) => { for (const [x, y, r] of [[0, -0.3, 0.17]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.beginPath(); g.moveTo(-0.24, 0.42); g.lineTo(-0.13, -0.04); g.lineTo(0.13, -0.04); g.lineTo(0.24, 0.42); g.closePath(); g.fill(); g.stroke(); g.beginPath(); g.moveTo(-0.14, 0.02); g.lineTo(-0.42, -0.24); g.moveTo(0.14, 0.02); g.lineTo(0.42, -0.24); g.stroke(); }, // 手を上げた人
+    swap: (g) => { g.save(); g.translate(-0.2, 0); g.scale(0.82, 0.82); ICON.board(g); g.restore(); g.beginPath(); g.moveTo(0.4, -0.34); g.lineTo(0.4, 0.3); g.moveTo(0.24, 0.14); g.lineTo(0.4, 0.34); g.lineTo(0.56, 0.14); g.stroke(); }, // 人と、下向きの矢印
     cars: (g) => { for (const x of [-0.31, 0.31]) { g.beginPath(); g.roundRect(x - 0.25, -0.26, 0.5, 0.36, 0.06); g.fill(); for (const o of [-0.13, 0.13]) { g.beginPath(); g.arc(x + o, 0.23, 0.09, 0, 7); g.fill(); } } g.lineWidth = 0.08; g.beginPath(); g.moveTo(-0.1, 0.02); g.lineTo(0.1, 0.02); g.stroke(); }, // 連なった車両
     wrench: (g) => { g.save(); g.rotate(-0.78); g.beginPath(); g.roundRect(-0.1, -0.12, 0.2, 0.68, 0.09); g.fill(); g.lineWidth = 0.17; g.beginPath(); g.arc(0, -0.3, 0.19, -0.95, 4.1); g.stroke(); g.restore(); }, // スパナ
   };
   function draw() {
     const now = performance.now(), dt = Math.min(0.05, (now - (draw.last || now)) / 1000); draw.last = now; tune(); render(dt);
     const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 }), S = L.S, idle = KIT.idle > TUNING.hintAfter;
-    if (scene === 'end') { const [b, a, c] = ends().map(mid); button(a, S * 0.42, '#e39a12', false, ICON.board); button(b, S * 0.36, '#2e86ab', false, ICON.cars); button(c, S * 0.36, '#8264a8', false, ICON.wrench); return; }
+    if (scene === 'end') { const [b, a, c] = ends().map(mid); button(a, S * 0.42, '#3a9d5d', false, ICON.play); button(b, S * 0.36, '#2e86ab', false, ICON.cars); button(c, S * 0.36, '#e39a12', false, ICON.swap); return; }
     if (phase === 'ride') { const held = new Set(press.values()), c = pedals(), call = !held.has('アクセル') && (v < -0.05 || (idle && v < 0.1)) ? 1 + Math.sin(clock * 9) * 0.08 : 1; button(c[0], S * 0.38, '#d64933', held.has('ブレーキ'), ICON.pause); button(c[1], S * 0.38, '#e39a12', held.has('汽笛'), ICON.horn); button(c[2], S * 0.4 * call, '#3a9d5d', held.has('アクセル'), ICON.fast); button(c[3], S * 0.31, '#2e86ab', false, ICON.station); return; }
     if (phase === 'board') {
       const done = packed(); if (held) for (const c of open(held.type)) { const p = spot(c), r = 26 + Math.sin(clock * 8) * 4; KIT.g.globalAlpha = 0.85; KIT.g.strokeStyle = '#fff'; KIT.g.lineWidth = 5; KIT.g.beginPath(); KIT.g.arc(p.x, p.y, r, 0, 7); KIT.g.stroke(); KIT.g.globalAlpha = 1; } // 乗れる車両に輪が出る
@@ -354,7 +357,7 @@ const GAME = (() => {
       if (scene === 'end') {
         const hit = t < 1 ? null : ends().find((r) => inside(r, x, y)); if (!hit) return false; // 終わった直後の連打で始まらないように
         scene = 'play'; KIT.log.replays++; KIT.react(x, y, '#ffd166', 12); KIT.sound(523, 0.2);
-        if (hit.id === '乗せる') toBoard(); else if (hit.id === 'つなぎ直す') { goodbye(); toYard(); } else { goodbye(); rebuild(); }
+        if (hit.id === 'そのまま出発') depart(); else if (hit.id === 'つなぎ直す') toYard(); else if (cars.some((c) => c.riders.length)) getOff(); else toBoard();
         return true;
       }
       if (phase === 'ride') {
