@@ -30,7 +30,7 @@ export function createAudio(ctx, volume, band = null) { // ctx(): 使えると�
     if (pace && !night && k % 2 === 1) { const s = ac.createBufferSource(), f = ac.createBiquadFilter(); s.buffer = noise; f.type = 'highpass'; f.frequency.value = 6000; s.connect(f).connect(env(t, 0.002, 0.02, 0.05)).connect(tune.g); s.start(t, 0.3); s.stop(t + 0.08); }
   }
   /* --- 録音した楽器の演奏 --- */
-  const takes = {}, HEAD = 0.5; let deck = null, rest = 0; // HEAD: くり返す曲の前後につけた、つなぎの秒数
+  const takes = {}, HEAD = 0.5; let deck = null, prev = null; // HEAD: くり返す曲の前後につけた、つなぎの秒数
   const decode = (u8) => { const O = window.OfflineAudioContext || window.webkitOfflineAudioContext; let o; try { o = new O(1, 1, 32000); } catch { o = new O(1, 1, 44100); } return new Promise((ok, no) => { const p = o.decodeAudioData(u8.slice().buffer, ok, no); if (p) p.then(ok, no); }); };
   function take(name) { // 先に読みほぐしておく。スマホの記憶を使いすぎないよう、使うときだけ持つ
     if (!takes[name]) { const q = (takes[name] = { buf: null, bad: false }); Promise.all(band[name].slice(0, 2).filter(Boolean).map(decode)).then((b) => { q.buf = b; }).catch(() => { q.bad = true; }); }
@@ -38,13 +38,18 @@ export function createAudio(ctx, volume, band = null) { // ctx(): 使えると�
   }
   if (band) take('day');
   function lift(c, buf, to, at, loop) { const s = c.createBufferSource(); s.buffer = buf; if (loop) { s.loop = true; s.loopStart = HEAD; s.loopEnd = HEAD + loop; } s.connect(to); s.start(at, loop ? HEAD : 0); return s; }
-  function lower(c, fade) { if (!deck) return; const d = deck; deck = null; d.g.gain.cancelScheduledValues(c.currentTime); d.g.gain.setTargetAtTime(0.0001, c.currentTime, fade); for (const s of d.list) s.stop(c.currentTime + fade * 6); delete takes[d.name]; rest = c.currentTime + fade * 3; }
-  function perform(c, mood, pace, on) { // 昼・夕方・夜で曲が変わる。前の曲が小さくなってから、次の曲を始める。走っている間は、リズム隊が重なる
-    if (!on) { lower(c, 0.3); return true; }
-    const name = mood < 1.3 ? 'day' : mood < 2.3 ? 'dusk' : 'night', q = take(name); if (mood > 0.8 && mood < 1.3) take('dusk'); if (mood > 1.8) { take('night'); take('party'); take('bye'); }
-    if (q.bad) return false;
-    if (deck?.name !== name && q.buf) { lower(c, 0.5); if (c.currentTime < rest) return true; const g = c.createGain(), go = c.createGain(), at = c.currentTime + 0.05; g.gain.value = 0.55; go.gain.value = pace ? 1 : 0.0001; go.connect(g); g.connect(out); deck = { name, g, go, list: [lift(c, q.buf[0], g, at, band[name][2])] }; if (q.buf[1]) deck.list.push(lift(c, q.buf[1], go, at, band[name][2])); }
-    if (deck) deck.go.gain.setTargetAtTime(pace ? 1 : 0.0001, c.currentTime, pace ? 0.35 : 0.7); return true;
+  const hush = (c, d, at, fade) => { d.g.gain.setValueAtTime(d.g.gain.value, c.currentTime); d.g.gain.setTargetAtTime(0.0001, at, fade); for (const s of d.list) s.stop(at + fade * 7); delete takes[d.name]; };
+  function perform(c, mood, pace, on) { // 昼・夕方・夜で曲が変わる。4小節の区切りに合わせ、前の曲の響きに重ねて次の曲を始める（音を途切れさせない）。走っている間は、リズム隊が重なる
+    if (!on) { for (const d of [prev, deck]) if (d) hush(c, d, c.currentTime, 0.3); prev = deck = null; return true; }
+    const now = c.currentTime, name = mood < 1.3 ? 'day' : mood < 2.3 ? 'dusk' : 'night', q = take(name); if (mood > 0.8 && mood < 1.3) take('dusk'); if (mood > 1.8) { take('night'); take('party'); take('bye'); }
+    if (q.bad && !deck) return false;
+    if (prev && now > prev.end) prev = null;
+    if (deck?.name !== name && !prev && q.buf) {
+      const len = band[name][2], unit = deck ? deck.unit : 0, at = deck ? deck.at + Math.ceil((now + 0.15 - deck.at) / unit) * unit : now + 0.05; // 次の区切りの時刻
+      if (deck) { hush(c, deck, at - 0.03, 0.28); prev = deck; prev.end = at + 2; }
+      const g = c.createGain(), go = c.createGain(); g.gain.value = 0.55; go.gain.value = pace ? 1 : 0.0001; go.connect(g); g.connect(out); deck = { name, g, go, at, unit: len / band[name][3], list: [lift(c, q.buf[0], g, at, len)] }; if (q.buf[1]) deck.list.push(lift(c, q.buf[1], go, at, len));
+    }
+    for (const d of [prev, deck]) if (d) d.go.gain.setTargetAtTime(pace ? 1 : 0.0001, now, pace ? 0.35 : 0.7); return true;
   }
   function once(c, name, vol) { const q = band && takes[name]; if (!q?.buf) return false; const g = c.createGain(); g.gain.value = vol; g.connect(out); lift(c, q.buf[0], g, c.currentTime + 0.03); return true; }
   function brass(t, f, peak, d) { const g = env(t, 0.03, peak, d), l = ac.createBiquadFilter(); l.type = 'lowpass'; l.frequency.setValueAtTime(700, t); l.frequency.linearRampToValueAtTime(2600, t + 0.06); l.connect(g).connect(out); for (const e of [-4, 5]) { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = e; const q = ac.createGain(); q.gain.value = 0.4; o.connect(q).connect(l); o.start(t); o.stop(t + d + 0.1); } }
