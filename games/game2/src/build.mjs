@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 3D版のゲームを、1つのHTMLにまとめる。リポジトリの一番上で実行する:
-//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b〜i も同じ
+//   npm i --no-save three@0.188.0 esbuild && node games/game2/src/build.mjs a   … 試作 a（src/game-a.js → proto/a.html）。b〜j も同じ
 //   引数なしなら完成版（src/game.js → index.html）
 // 外部から読み込まないよう、three.js（MITライセンス）も中に入れる。
 import fs from 'node:fs';
@@ -20,6 +20,11 @@ IMPORT.g = IMPORT.f + `\nimport { BAND } from './band.js';`; // 音楽を、録�
 IMPORT.h = IMPORT.g; // 足し算を解くと、もう一度遊べる
 IMPORT.i = IMPORT.h; // おいわいの風船が割れる
 IMPORT.index = IMPORT.i.replace('makeShed, ', '') + `\nimport { makeDepot } from './depot.js';`; // 完成版。車庫は、作り込んだ物に替える
+IMPORT.j = `import { COURSES, setCourse, near, LEG, HALT, JOINT, sAt, xAt, pointAt, rise, bend, inTunnel, setRail, railLength, way, FORK } from './courses.js';
+import { shedBadge, LIT, DARK } from './shed.js';
+import { GLOW } from './geo.js';
+import { BAND } from './band.js';
+import { makeDepot, morningView } from './depot.js';`; // 朝の車庫から始まり、コースを選ぶ
 const entry = `import * as THREE from 'three';
 ${IMPORT[id]}
 import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, LOADED, COACH, STEPS } from './models.js';
