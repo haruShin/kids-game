@@ -1,7 +1,7 @@
-/* ========== GAME 完成版: 列車を組み立て、人や荷物を乗せ、道を選んで3つの駅を回り、夜になったら車庫へ帰る。試作 i に、続きから遊ぶ機能（save / restore）を足した物。作ってきた順は docs/2-prototype.md ========== */
+/* ========== GAME 完成版: 朝の車庫で列車を組み立て、コースを選び、始発駅で初めてのお客さんを乗せる。道を選んで3つの駅を回り、夜になったら車庫へ帰る。試作 j と同じ物に、前の版の記録を読む機能を足した。作ってきた順は docs/2-prototype.md ========== */
 const GAME = (() => {
   const LAST = STEPS.length, FOV = 42;
-  // phase: title=スタート画面 / party=車庫のおいわい / over=おしまい。ここから先はない / gate=道を選んで出発を待つ / board=人や荷物を乗せる / alight=降りる / build=部品を選ぶ / built=機関車の完成。貨車へ進むボタンを待つ / off=取り外す / ready=車両を選ぶ。出発もできる / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=運転 / stop=駅に着く
+  // phase: course=コースを選ぶ / enter=始発駅へ走ってくる / title=スタート画面 / party=車庫のおいわい / over=おしまい。ここから先はない / gate=道を選んで出発を待つ / board=人や荷物を乗せる / alight=降りる / build=部品を選ぶ / built=機関車の完成。貨車へ進むボタンを待つ / off=取り外す / ready=車両を選ぶ。出発もできる / snap=吸いつく / clank=衝撃が伝わる / go=1両ぶん進む / ride=運転 / stop=駅に着く
   let scene = 'play', phase = 'title', yard = false, undoId = null, kept = 0, t = 0, // yard=車両をつなぐ場面
     clock = 0, step = 0, here = 0, L = null;
   let cars = [], tray = [], loose = null, grab = null, demo = null, from = null, // demo=お手本で動いている物と、いまの位置
@@ -18,8 +18,13 @@ const GAME = (() => {
   world3.add(new THREE.HemisphereLight('#e6f4ff', '#93a36c', 1.75));
   const sun = new THREE.DirectionalLight('#fff0cf', 2.5); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
   Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 50 }); world3.add(sun, sun.target);
-  const world = createWorld(world3, { call: true }), sound = createAudio(KIT.ctx, TUNING.volume, BAND);
-  const ways = {}, life = createLife(world3, world.gates); // ways=通ってきた道
+  const sound = createAudio(KIT.ctx, TUNING.volume, BAND), ways = {}; // ways=通ってきた道
+  /* --- コース。世界は、初めて行くときに作る。見えるのは、いま走っているコースだけ --- */
+  const made = []; let course = 0, C = COURSES[0], world = null, life = null, root = null, fresh = true; // fresh=まわりの景色を、まとめて作る
+  function travel(k) {
+    if (life) { life.clear(); world.signs.flat().forEach((q) => { q.badge.visible = false; }); } course = k; C = COURSES[k]; setCourse(k); for (const q in ways) delete ways[q]; bagJ = [];
+    if (!made[k]) { const g = new THREE.Group(); world3.add(g); const w = C.m.createWorld(g, { call: true }); made[k] = { root: g, world: w, life: C.life(g, w.gates) }; } ({ root, world, life } = made[k]); made.forEach((q) => { if (q) q.root.visible = q === made[k]; }); fresh = true;
+  }
   let loco = makeLoco(); world3.add(loco);
   // 煙: 丸い玉を使い回す
   const PUFFS = 70, smoke = new THREE.InstancedMesh(new THREE.SphereGeometry(0.5, 9, 7), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#9aa3a8' }), PUFFS), puffs = []; smoke.frustumCulled = false; world3.add(smoke);
@@ -31,16 +36,17 @@ const GAME = (() => {
 
   /* --- 1日=3駅。走るほど日が傾き、3つ目の駅に着くと夜。行き先は車庫だけになる --- */
   const DAY = 3, SY = -200; // 車庫は、外の景色とは別の場所（ずっと下）に置く
-  let dawn = 0, tone = 0, shed = null, inShed = false, veil = 0, veilTo = 0, lamp = 1, album = null, shoot = false, flash = 9, log = null; // dawn=朝にいた駅 / veil=場面の切りかえの幕
+  let dawn = 0, tone = 0, shed = null, inShed = false, morn = false, morning = null, veil = 0, veilTo = 0, lamp = 1, album = null, shoot = false, flash = 9, log = null; // dawn=朝にいた駅 / morn=朝の車庫にいる / veil=場面の切りかえの幕
   const newLog = () => ({ roads: [], jams: [], person: 0, cargo: 0 }), last = () => here - dawn >= DAY; log = newLog();
   const railAt = (s) => (inShed ? new THREE.Vector3(here * LEG + s, SY, 0) : pointAt(s));
   const hemi = world3.children.find((o) => o.isHemisphereLight), C1 = new THREE.Color(), C2 = new THREE.Color(), blend = (a, b, u) => a.map((p, i) => (typeof p === 'number' ? p + (b[i] - p) * u : '#' + C1.set(p).lerp(C2.set(b[i]), u).getHexString()));
   const beam = new THREE.Mesh(fade(new THREE.ConeGeometry(0.95, 4.4, 24, 8, true).rotateZ(Math.PI / 2).translate(2.8, 0.62, 0)), new THREE.MeshBasicMaterial({ color: '#ffe9a0', vertexColors: true, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })); // 前照灯
   function fade(g) { const p = g.attributes.position, c = []; for (let i = 0; i < p.count; i++) { const u = Math.max(0, 1 - (p.getX(i) - 0.6) / 4.4) ** 1.5; c.push(u, u, u); } g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); return g; } // 先へ行くほど消える光
-  function sky(dt) {
-    const go = phase === 'ride' || phase === 'stop' ? Math.max(0, Math.min(1, (pos - HALT) / (goal - HALT))) : 0, want = phase === 'title' ? 0 : Math.min(DAY, here - dawn + go); tone += (want - tone) * Math.min(1, dt * 1.5); if (Math.abs(want - tone) < 0.001) tone = want;
-    const k = Math.min(SKY.length - 2, Math.floor(tone)), c = inShed ? blend(DARK, LIT, lamp) : blend(SKY[k], SKY[k + 1], tone - k), night = Math.min(1, Math.max(0, tone - 1.5) / 1.1);
-    world3.background.set(c[0]); world3.fog.color.set(c[1]); hemi.color.set(c[2]); hemi.groundColor.set(c[3]); hemi.intensity = c[4]; sun.color.set(c[5]); sun.intensity = c[6]; world.clouds.material.color.set(c[7]); GLOW.value = inShed ? lamp : night; if (beam.parent !== loco) loco.add(beam); beam.material.opacity = inShed ? 0 : night * 0.42; beam.visible = beam.material.opacity > 0.01; if (inShed) shed.userData.light(lamp);
+  const MORN = ['#cfeaf8', '#cfeaf8', '#fff8ea', '#b89c78', 2.25, '#fff0cf', 1.9, '#ffffff']; // 朝の車庫
+  function sky(dt) { const SKY = C.SKY;
+    const go = phase === 'ride' || phase === 'stop' ? Math.max(0, Math.min(1, (pos - HALT) / (goal - HALT))) : 0, want = phase === 'title' || phase === 'enter' ? 0 : Math.min(DAY, here - dawn + go); tone += (want - tone) * Math.min(1, dt * 1.5); if (Math.abs(want - tone) < 0.001) tone = want;
+    const k = Math.min(SKY.length - 2, Math.floor(tone)), c = morn ? MORN : inShed ? blend(DARK, LIT, lamp) : blend(SKY[k], SKY[k + 1], tone - k), night = Math.min(1, Math.max(0, tone - 1.5) / 1.1);
+    world3.background.set(c[0]); world3.fog.color.set(c[1]); hemi.color.set(c[2]); hemi.groundColor.set(c[3]); hemi.intensity = c[4]; sun.color.set(c[5]); sun.intensity = c[6]; world.clouds.material.color.set(c[7]); GLOW.value = morn ? 0.1 : inShed ? lamp : night; root.visible = !inShed; world.paint?.(c, night); if (beam.parent !== loco) loco.add(beam); beam.material.opacity = inShed ? 0 : night * 0.42; beam.visible = beam.material.opacity > 0.01; if (inShed) shed.userData.light(morn ? 0.12 : lamp);
   }
 
   // 線路の上に置く。前後の車輪が線路に乗るので、坂では傾く
@@ -48,8 +54,8 @@ const GAME = (() => {
     const a = railAt(s + 0.24), b = railAt(s - 0.24); X.subVectors(a, b).normalize(); Z.crossVectors(X, Y.set(0, 1, 0)).normalize(); Y.crossVectors(Z, X);
     obj.quaternion.setFromRotationMatrix(MX.makeBasis(X, Y, Z)); obj.position.addVectors(a, b).multiplyScalar(0.5); obj.position.y += bob;
   }
-  const joint = () => JOINT; // つなぐ場所
-  const full = () => cars.length >= TUNING.rounds, canGo = () => phase === 'ready' && cars.length > 0, atGate = () => phase === 'gate', moving = () => phase === 'ride' || phase === 'stop';
+  const joint = () => (inShed ? -11.2 : JOINT); // つなぐ場所。車庫の中では、少し奥
+  const full = () => cars.length >= TUNING.rounds, canGo = () => phase === 'ready' && cars.length > 0, atGate = () => phase === 'gate', moving = () => phase === 'ride' || phase === 'stop' || phase === 'enter';
 
   /* --- 画面の割りつけ --- */
   function measure() { // いつも横長。右の列にボタン、下に選ぶ物、残りが景色
@@ -58,7 +64,7 @@ const GAME = (() => {
     const slots = [-1, 0, 1].map((k) => ({ x: l + room / 2 + k * g, y: yb })), go = { x: xr, y: yb }, undo = { x: xr, y: yb - S }, low = yb - S / 2;
     const area = (x0, x1, y0, y1) => ({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 });
     L = { slots, go, undo, S, l, top, yb, xr, low, pick: area(l, xr - S / 2, 14, low - 10), ride: area(l + 6, w - mr - 6, 16, low + 6), end: area(l + 6, w - mr - 6, 16, low - 6), title: area(l + 6, w - mr - 6, h * 0.34, low - 4), start: { x: w / 2, y: yb } };
-    const zw = Math.min(room / 2, 290); L.zones = [-1, 1].map((k) => ({ x: l + room / 2 + (k * zw) / 2, y: yb, w: zw - 10, h: S, cx: l + room / 2 + (k * zw) / 2 + 20 })); // 乗せる場面: 左=お客さん、右=荷物
+    L.undo2 = { x: l + S / 2, y: yb }; const zw = Math.min(room / 2, 290); L.zones = [-1, 1].map((k) => ({ x: l + room / 2 + (k * zw) / 2, y: yb, w: zw - 10, h: S, cx: l + room / 2 + (k * zw) / 2 + 20 })); // 乗せる場面: 左=お客さん、右=荷物
     const xs = slots.map((p) => p.x), ys = slots.map((p) => p.y), x0 = Math.min(...xs) - S / 2 + 4, x1 = Math.max(...xs) + S / 2 - 4, y0 = Math.min(...ys) - S / 2 + 4, y1 = Math.max(...ys) + S / 2 - 2, r = 22;
     const s = new THREE.Shape(), a = (x1 - x0) / 2, b = (y1 - y0) / 2; s.moveTo(-a + r, -b); s.lineTo(a - r, -b); s.quadraticCurveTo(a, -b, a, -b + r); s.lineTo(a, b - r); s.quadraticCurveTo(a, b, a - r, b); s.lineTo(-a + r, b); s.quadraticCurveTo(-a, b, -a, b - r); s.lineTo(-a, -b + r); s.quadraticCurveTo(-a, -b, -a + r, -b);
     panel.geometry.dispose(); panel.geometry = new THREE.ShapeGeometry(s); L.panel = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
@@ -82,20 +88,22 @@ const GAME = (() => {
   }
   function span(from, to, high) { const n = Math.max(2, Math.ceil((to - from) / 1.5)), pts = []; for (let i = 0; i <= n; i++) { const p = railAt(from + ((to - from) * i) / n); pts.push(p.clone(), p.clone().add(V3(0, high, 0))); } return pts; }
   const smoothBell = (d) => { const u = Math.min(1, Math.max(0, 1 - Math.abs(d)) * 1.6); return u * u * (3 - 2 * u); }; // 近づくほど1に近い
-  const SIGHT = [null, { x: WHEEL.x, pts: [[-3.6, 4, WHEEL.z], [3.6, 4, WHEEL.z], [0, 7.9, WHEEL.z]] }, { x: WHALE.x, pts: [[-3.4, 0, WHALE.z], [3.4, 0, WHALE.z], [0, 3.4, WHALE.z], [4, 4.9, -10.8]] }];
   function wish() {
     const N = cars.length, long = Math.min(1, N / 8), tail = pos - N - 0.6;
     if (phase === 'title') return fit('title', span(tail, pos + 0.9, 1.45), -0.5, 0.36, 0.9, L.title, 6);
+    if (phase === 'course') return fit('course', span(tail, pos + 1.3, 2.4), -0.3, 0.13, 0.95, L.ride, 9);
+    if (morn) { const j = joint(); return yard ? fit('ready', span(j - 0.6, pos + 0.7, 1.45), -0.3 + 0.2 * long, 0.2, 0.95, full() ? { ...L.pick, y: L.ride.y, h: L.ride.h } : L.pick, 5) : fit('build', span(j + 0.35, j + 1.7, 1.35), 0.32, 0.2, 1, L.pick, 3.8); } // 屋根の下なので、低い所から見る
+    if (phase === 'enter') return fit('enter', span(tail, pos + 2.6, 1.7), -0.5 + 0.2 * long, 0.4, 0.8, L.ride, 8);
     if (inShed) return fit('shed', phase === 'park' ? [...span(tail, pos + 2.4, 1.9)] : span(tail, pos + 1.3, 1.9), -0.3, 0.15, 0.95, L.ride, 6.5);
-    if (last() && (atGate() || phase === 'leave')) return fit('end', [...span(tail, pos + 3.2, 1.9), ...span(tail, pos + 1, 0).map((p) => p.setZ(p.z + 1.7))], 0.1, 0.38, 0.9, L.end, 4.6); // 終点。見送るみんなと、列車
+    if (last() && (atGate() || phase === 'leave')) return fit('end', [...span(tail, pos + 3.2, 1.9), ...span(tail, pos + 1, 0).map((p) => p.setZ(p.z + 1.7))], 0.1, course ? 0.2 : 0.38, 0.9, L.end, 4.6); // 終点。見送るみんなと、列車
     if (atGate() || phase === 'leave') { const o = here * LEG + 13, pts = [...span(Math.min(tail, HALT - N - 0.6), HALT + 1, 1.3), V3(o, 3.4, -6.4), V3(o, 0.2, -6.4), V3(o + 1, 3, 3.6), V3(o + 1, 0, 3.6)]; return fit('gate', pts, -0.85 + 0.35 * long, 0.5, 0.62 + 0.15 * long, L.end, 6); } // 列車と、2本に分かれる所が両方見える
     if (phase === 'alight') return fit('end', [...span(tail, pos + 1, 1.9), ...span(tail, pos + 1, 0).map((p) => p.setZ(p.z + 1.7))], 0.4 - 0.15 * long, 0.42, 0.85, L.end, 4.6);
     if (moving()) {
-      const jam = phase === 'ride' && coming(); if (jam && jam.kind !== 'くじら' && jam.stop - pos < 5) { const R = L.ride, x0 = L.l + L.S + 10; return fit('jam', [...span(pos - Math.min(N, 2) - 0.6, Math.max(pos + 0.7, jam.s + 0.6), 1.5), V3(1.2, 0, 1.6).add(jam.p), V3(1.2, 1.4, -1.2).add(jam.p)], -0.45, 0.5, 0.8, { ...R, x: (x0 + R.x + R.w / 2) / 2, w: R.x + R.w / 2 - x0 }, 6.2); } // 出来事に近づくと、寄って見せる
+      const jam = phase === 'ride' && coming(); if (jam && jam.kind !== C.call.kind && jam.stop - pos < 5) { const R = L.ride, x0 = L.l + L.S + 10; return fit('jam', [...span(pos - Math.min(N, 2) - 0.6, Math.max(pos + 0.7, jam.s + 0.6), 1.5), V3(1.2, 0, 1.6).add(jam.p), V3(1.2, { ききゅう: 3.6, あめ雲: 2.9 }[jam.kind] ?? 1.4, -1.2).add(jam.p)], -0.45, 0.5, 0.8, { ...R, x: (x0 + R.x + R.w / 2) / 2, w: R.x + R.w / 2 - x0 }, 6.2); } // 出来事に近づくと、寄って見せる
       // 見どころに近づくほど、全体が入るまで少しずつ引く。坂の見せ方と混ぜるので、途中で途切れない
-      const see = way() && SIGHT[here % 3], x = xAt(pos), k = Math.max(steepNear(x - 3), steepNear(x), steepNear(x + 4)), c = see && near(see.x, x), w = see ? smoothBell((x - N / 2 - c) / 15) : 0, a = span(tail, pos + 2.6, 1.5);
+      const see = way() && C.SIGHT[here % 3], x = xAt(pos), k = Math.max(steepNear(x - 3), steepNear(x), steepNear(x + 4)), c = see && near(see.x, x), w = see ? smoothBell((x - N / 2 - c) / 15) : 0, a = span(tail, pos + 2.6, 1.5);
       if (w > 0) { const m = V3(x - N / 2, 1, bend(x - N / 2, 1)); see.pts.forEach(([dx, y, z]) => a.push(V3(c + dx, y, z).sub(m).multiplyScalar(w).add(m))); }
-      return fit('ride', a, (-0.7 + 0.32 * k) * (1 - long * 0.5) * (1 - w * 0.6), 0.46 - 0.12 * k - 0.16 * w * (1 - k), 0.6 + 0.3 * Math.max(w, k, long), L.ride, 9.5);
+      return fit('ride', a, (-0.7 + 0.32 * k) * (1 - long * 0.5) * (1 - w * 0.6), 0.46 - 0.1 * course - (0.12 - 0.05 * course) * k - 0.16 * w * (1 - k), 0.6 + 0.3 * Math.max(w, k, long), L.ride, 9.5);
     }
     if (phase === 'board') return fit('board', span(tail, pos + 0.7, 1.5), -0.34 * (1 - long), 0.5, 0.85, L.pick, 3.6);
     const j = joint(); if (!yard) return fit('build', span(j + 0.35, j + 1.7, 1.3), 0.5, 0.42, 1, L.pick, 3.6);
@@ -227,9 +235,9 @@ const GAME = (() => {
   function save() {
     kept = clock; if (phase === 'title') return; // スタート画面の見本の列車は、覚えない
     const shut = phase === 'over' || phase === 'quiz' || (phase === 'party' && t > TUNING.party), done = plan.filter((j) => !j.done && j.wait > 0); // done=片づけたばかりで、まだ数えていない出来事
-    const mode = shut ? 'over' : phase === 'right' ? 'new' : ['leave', 'park', 'parked', 'dark', 'party'].includes(phase) ? 'shed' : moving() ? 'ride' : atGate() ? 'gate' : phase === 'alight' && last() ? 'gate' : phase === 'board' || phase === 'alight' ? 'board' : yard ? 'yard' : 'loco';
+    const mode = shut ? 'over' : phase === 'right' ? 'new' : ['leave', 'park', 'parked', 'dark', 'party'].includes(phase) ? 'shed' : phase !== 'enter' && moving() ? 'ride' : atGate() ? 'gate' : phase === 'alight' && last() ? 'gate' : phase === 'enter' || phase === 'board' || phase === 'alight' ? 'board' : yard ? 'yard' : 'loco';
     const d = mode === 'new' ? { mode } : mode === 'over' ? { mode, closed: closed || Date.now() } : {
-      mode, here, way: way(), end: scene === 'end', pos, start, cheered, legs, design, log: { ...log, jams: [...log.jams, ...done.map((j) => j.who ?? j.kind)] },
+      mode, here, course, morn, way: way(), end: scene === 'end', pos, start, cheered, legs, design, log: { ...log, jams: [...log.jams, ...done.map((j) => j.who ?? j.kind)] },
       cars: cars.map((c) => [c.kind, c.color, c.riders.filter((q) => phase !== 'alight' || (!last() && q.from === here)).map((q) => [q.kind, q.from])]), plan: plan.filter((j) => !j.done && !(j.wait > 0)).map((j) => [j.kind, j.u]),
     };
     try { localStorage.setItem(KEY, JSON.stringify(d)); } catch { /* 覚えられない端末では、最初から */ }
@@ -237,8 +245,9 @@ const GAME = (() => {
   function recall() { // 覚えた物を読む。こわれていたら、なかったことにする
     let d; try { d = JSON.parse(localStorage.getItem(KEY)); } catch { return null; }
     if (d?.mode === 'over') return num(Date.now() - d.closed, 0, REST) ? d : null;
-    const met = ['うし', 'ひつじ', 'にわとり', 'くじら', '木', '岩', '雪玉'], kinds = (k) => (FREIGHT.includes(k) ? CARGO : PEOPLE), g = d?.log;
-    const ok = d && ['shed', 'ride', 'gate', 'board', 'yard', 'loco'].includes(d.mode) && int(d.here, 0, DAY) && int(d.way, 0, 1) && num(d.pos, -99, 999) && num(d.start, -99, 999) && int(d.legs, 0, 1e6) && list(d.design, LAST, (k) => int(k, 0, 4))
+    if (d && d.course === undefined) { d.course = 0; d.morn = d.here === 0 && ['loco', 'yard'].includes(d.mode) && Array.isArray(d.cars) && d.cars.every((c) => !c?.[2]?.length); } // コースが1つだった前の版の記録は、街の続きとして読む。まだ誰も乗せていなければ、朝の車庫から
+    const met = ['うし', 'ひつじ', 'にわとり', 'くじら', '木', '岩', '雪玉', 'かみなり', 'ひつじ雲', 'りゅう', 'ほし', 'ききゅう', 'わたあめ', 'あめ雲'], kinds = (k) => (FREIGHT.includes(k) ? CARGO : PEOPLE), g = d?.log;
+    const ok = d && ['shed', 'ride', 'gate', 'board', 'yard', 'loco'].includes(d.mode) && int(d.here, 0, DAY) && int(d.course, 0, COURSES.length - 1) && typeof d.morn === 'boolean' && (!d.morn || (d.here === 0 && ['loco', 'yard'].includes(d.mode))) && int(d.way, 0, 1) && num(d.pos, -99, 999) && num(d.start, -99, 999) && int(d.legs, 0, 1e6) && list(d.design, LAST, (k) => int(k, 0, 4))
       && list(d.cars, TUNING.rounds, (c) => [...FREIGHT, ...COACH].includes(c?.[0]) && COLORS.includes(c[1]) && list(c[2], SEATS[c[0]].length, (q) => kinds(c[0]).includes(q?.[0]) && Number.isInteger(q[1])))
       && list(d.plan, 3, (j) => [...met, '迷子'].includes(j?.[0]) && num(j[1], 0, LEG)) && g && int(g.person, 0, 1e6) && int(g.cargo, 0, 1e6) && list(g.roads, 9, (q) => int(q?.[0], 0, 2) && int(q[1], 0, 1)) && list(g.jams, 99, (q) => [...met, ...PEOPLE].includes(q))
       && (d.mode === 'loco' || d.design.length === LAST) && (['loco', 'yard'].includes(d.mode) || d.cars.length > 0) && (d.mode !== 'shed' || d.here === DAY) && (d.mode !== 'ride' || d.here < DAY);
@@ -246,7 +255,7 @@ const GAME = (() => {
   }
   const ride = (o, c, [kind, at]) => { const q = { kind, seat: SEATS[c.kind][c.riders.length], from: at, o }; c.riders.push(q); land({ r: q, c }); }; // もう乗っている人として座らせる
   function restore(d) { // 幕が閉じている間に、覚えた場面を作り直す
-    clear(); here = d.here; guests = []; album = null; log = { roads: d.log.roads, jams: d.log.jams, person: d.log.person, cargo: d.log.cargo }; legs = d.legs; setRail(here, d.way); tone = Math.min(DAY, here); d.design.forEach(addPart);
+    clear(); if (!d.morn) outdoors(); if (d.course !== course) travel(d.course); here = d.here; guests = []; album = null; log = { roads: d.log.roads, jams: d.log.jams, person: d.log.person, cargo: d.log.cargo }; legs = d.legs; setRail(here, d.way); tone = Math.min(DAY, here); d.design.forEach(addPart);
     if (d.mode !== 'loco') d.cars.forEach(([kind, color, on]) => { addCar(kind, color); const c = cars[cars.length - 1]; if (!last()) on.forEach((q) => ride(body(q[0]), c, q)); });
     yard = d.mode !== 'loco'; pos = joint() + 1 + cars.length; goal = railLength() + HALT; boarded = 0;
     if (d.mode === 'loco' || d.mode === 'yard') offer(); else if (d.mode === 'board') toBoard(); else if (d.mode === 'shed') enterShed();
@@ -257,13 +266,41 @@ const GAME = (() => {
     }
     save();
   }
-  function begin() { here = dawn = 0; tone = 0; log = newLog(); puffs.length = 0; world3.userData.ready = false; setRail(0, 0); rebuild(); } // 機関車の組み立てから始める
+  function begin() { here = dawn = 0; tone = 0; log = newLog(); puffs.length = 0; travel(0); setRail(0, 0); indoors(true); rebuild(); } // 朝の車庫で、機関車の組み立てから始める
+  function indoors(am) { // 車庫に入る。am=朝。窓の外が、朝と夜でかわる
+    if (!shed) { shed = makeDepot(); world3.add(shed); } if (am && !morning) { morning = morningView(); shed.add(morning); } if (morning) morning.visible = am; shed.userData.night.visible = !am; shed.position.set(here * LEG, SY, 0); shed.visible = true; inShed = true; morn = am; camera.far = 170; camera.updateProjectionMatrix(); lamp = 1;
+  }
+  function outdoors() { inShed = morn = false; if (shed) shed.visible = false; camera.far = 150; camera.updateProjectionMatrix(); lamp = 1; }
+  /* --- コースを選ぶ。絵をたたくと幕が閉じ、始発駅に、車庫で作った列車が走ってくる --- */
+  let chosen = -1;
+  const cards = COURSES.map((q, k) => { // 空の色の大きな札に、景色の模型が浮かぶ
+    const rect = (w, h, r) => { const s = new THREE.Shape(); s.moveTo(-w + r, -h); s.lineTo(w - r, -h); s.quadraticCurveTo(w, -h, w, -h + r); s.lineTo(w, h - r); s.quadraticCurveTo(w, h, w - r, h); s.lineTo(-w + r, h); s.quadraticCurveTo(-w, h, -w, h - r); s.lineTo(-w, -h + r); s.quadraticCurveTo(-w, -h, -w + r, -h); return new THREE.ShapeGeometry(s); };
+    const flat = (c, n) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: c, fog: false, depthWrite: false, transparent: true })); m.renderOrder = n; m.visible = false; world3.add(m); return m; }; return { rect, rim: flat('#3a9d5d', 1), face: flat(['#bfe6f7', '#a9c9fa'][k] ?? '#bfe6f7', 2), pic: null, big: 1, mid: null, key: '', s: 1 };
+  });
+  const cardBox = (k) => { const n = COURSES.length, gap = 22, W = KIT.w - 32, w = Math.min(430, (W - gap * (n - 1)) / n), top = Math.max(50, KIT.h * 0.16), h = Math.min(330, L.low - top - 4); return { id: COURSES[k].name, x: KIT.w / 2 + (k - (n - 1) / 2) * (w + gap) - w / 2, y: top + Math.max(0, L.low - top - 4 - h) / 2, w, h }; };
+  function toCourse() { clear(); calm(); yard = true; phase = 'course'; t = 0; chosen = -1; save(); }
+  function pick1(k) { chosen = k; turned = 0; const q = cardBox(k); for (const c of ['#fff3b0', '#8fe0a8', '#ff9fbf']) KIT.react(q.x + q.w / 2, q.y + q.h / 2, c, 14); sound.clank(); KIT.sound(k ? 660 : 523, 0.35, 'triangle', 1.02); KIT.sound(k ? 990 : 784, 0.5, 'triangle', 1.02); if (navigator.vibrate) navigator.vibrate(30); }
+  function choosing() { if (chosen < 0) return; if (t > 0 && turned > 0.55) veilTo = 1; if (veil >= 1) { const k = chosen; chosen = -1; outdoors(); travel(k); here = 0; setRail(0, 0); pos = -25; goal = HALT; v = 5; chain = 0; phase = 'enter'; t = 0; puffs.length = 0; press.clear(); turned = 9; veilTo = 0; save(); view(0, true); } }
+  let came = 0; // 着いてからの秒数
+  function enter(dt) { // 始発駅に、ひとりでに着く
+    const left = HALT - pos, old = pos; if (left > 0.004) { came = 0; v = Math.min(5, Math.sqrt(2 * 1.5 * left) + 0.08); pos = Math.min(HALT, pos + v * dt); if (Math.floor(pos / 0.5) !== Math.floor(old / 0.5)) { sound.chuff(left < 6 ? 0.3 : 0.6, chuffN++ % 4 === 0, false); puff(0.9); } if (Math.floor(pos / 1.5) !== Math.floor(old / 1.5)) sound.joint(true, v); if (old < -9 && pos >= -9) toot(); return; }
+    if (!came) { v = 0; tooted = 0; sound.steam(); KIT.sound(523, 0.5, 'triangle', 1.01); any(PEOPLE) && sound.voice(any(PEOPLE)); } came += dt; if (came > 1.1) { pos = HALT; toBoard(); }
+  }
+  function cardsDraw(dt) {
+    cards.forEach((q, k) => {
+      const on = phase === 'course'; q.rim.visible = q.face.visible = on; if (q.pic) q.pic.visible = on; if (!on) return; const b = cardBox(k), key = `${Math.round(b.w)},${Math.round(b.h)}`, mine = chosen === k, lose = chosen >= 0 && !mine, x = b.x + b.w / 2, y = b.y + b.h / 2;
+      if (q.key !== key) { q.key = key; for (const [m, e] of [[q.rim, 0], [q.face, 7]]) { m.geometry.dispose(); m.geometry = q.rect(b.w / 2 - e, b.h / 2 - e, 26 - e); } }
+      if (!q.pic) { const geo = COURSES[k].poster(); geo.computeBoundingBox(); const c = geo.boundingBox.getCenter(V3()), z = geo.boundingBox.getSize(V3()); geo.translate(-c.x, -c.y, -c.z); q.w = z.x; q.h = z.y; q.pic = new THREE.Mesh(geo, material); world3.add(q.pic); }
+      q.s += ((mine ? 1.05 : lose ? 0.8 : 1 + Math.sin(clock * 2.6 + k * Math.PI) * 0.012) - q.s) * Math.min(1, dt * 12); const e = Math.min(1, t / 0.35), s = q.s * (0.6 + 0.4 * ease(e)), D = 2.3, far = [D + 1.02, D + 1]; [q.rim, q.face].forEach((m, i) => { float(m, x, y, far[i]); m.scale.setScalar(s * perPx(far[i])); m.quaternion.copy(camera.quaternion); m.material.opacity = lose ? 0.4 : 1; });
+      const z = Math.min((b.w * 0.84) / q.w, (b.h * 0.66) / q.h) * s * perPx(D); float(q.pic, x, y - b.h * 0.07, D); EU.set(0.14, Math.sin(clock * 1.1 + k * 2) * 0.28, 0); q.pic.quaternion.copy(camera.quaternion).multiply(TILT.setFromEuler(EU)); q.pic.scale.setScalar(z); q.pic.visible = !lose;
+    });
+  }
   function title() { // 起動したときだけ出る。町を、見本の列車が走っている
-    scene = 'play'; phase = 'title'; t = 0; yard = true; here = 1; setRail(1, 0); for (const k of [3, 1, 2, 0]) addPart(k); ['客車', 'おしろ', '花車', 'ケーキ号'].forEach((k, i) => { addCar(k, COLORS[(i * 2 + 1) % 7]); const c = cars[i]; SEATS[k].slice(0, 2).forEach((seat, j) => { const q = { kind: takes(c) === 'cargo' ? 'りんご' : PEOPLE[(i * 2 + j) % PEOPLE.length], seat, from: -1 }; q.o = body(q.kind); c.riders.push(q); land({ r: q, c }); }); }); pos = 16; life.soon(1.5);
+    travel(0); scene = 'play'; phase = 'title'; t = 0; yard = true; here = 1; setRail(1, 0); for (const k of [3, 1, 2, 0]) addPart(k); ['客車', 'おしろ', '花車', 'ケーキ号'].forEach((k, i) => { addCar(k, COLORS[(i * 2 + 1) % 7]); const c = cars[i]; SEATS[k].slice(0, 2).forEach((seat, j) => { const q = { kind: takes(c) === 'cargo' ? 'りんご' : PEOPLE[(i * 2 + j) % PEOPLE.length], seat, from: -1 }; q.o = body(q.kind); c.riders.push(q); land({ r: q, c }); }); }); pos = 16; life.soon(1.5);
   }
   function parade(dt) { // スタート画面の列車。押されたら、幕が閉じてゲームが始まる
     v = 2.3; const old = pos; pos += v * dt; if (Math.floor(pos / 0.5) !== Math.floor(old / 0.5)) puff(0.9); if (pos >= railLength() + HALT) { ways[here] = way(); here++; setRail(here, here % 2); pos = HALT; }
-    if (veil >= 1) { veilTo = 0; begin(); if (kept2) { restore(kept2); kept2 = null; } view(0, true); }
+    if (veil >= 1) { veilTo = 0; boarded = 0; begin(); if (kept2) { restore(kept2); kept2 = null; } view(0, true); }
   }
   const startBox = () => box('はじめる', L.start, L.S * 1.5, L.S);
 
@@ -295,7 +332,7 @@ const GAME = (() => {
   function leave() { clear(); sweep(); picked = false; phase = 'leave'; t = 0; v = 0; press.clear(); toot(); }
   function enterShed() {
     out.forEach((p) => world3.remove(p.o)); out = [];
-    if (!shed) { shed = makeDepot(); world3.add(shed); } shed.position.set(here * LEG, SY, 0); shed.visible = true; inShed = true; camera.far = 170; camera.updateProjectionMatrix(); lamp = 1; sound.hornOff(); hornAt = -9; puffs.length = 0; pos = -9; goal = 0; v = 1.4; throttle = 0; lastPress = 9; press.clear(); phase = 'park'; t = 0; veilTo = 0; view(0, true);
+    indoors(false); sound.hornOff(); hornAt = -9; puffs.length = 0; pos = -9; goal = 0; v = 1.4; throttle = 0; lastPress = 9; press.clear(); phase = 'park'; t = 0; veilTo = 0; view(0, true);
   }
   function park(dt) { // 車庫の中は、ゆっくり。最後はひとりでに止まる
     const held = new Set(press.values()), left = goal - pos, old = pos; lastPress = held.has('アクセル') ? 0 : lastPress + dt; throttle = Math.max(0, Math.min(1, 1 - (lastPress - 0.25) / 0.35));
@@ -365,7 +402,7 @@ const GAME = (() => {
     if (q.bye > 0 && (q.bye -= dt) <= 0) { phase = 'over'; t = 0; quiz = null; } // 3回まちがえたら、月の画面へ
   }
   function restart() { // もう一度。車庫から出て、機関車の組み立てから
-    quiz = null; closed = 0; inShed = false; if (shed) shed.visible = false; camera.far = 90; lamp = 1; album = null; shot1 = false; picked = false; KIT.over = KIT.wake = false; KIT.log.replays++; scene = 'play'; press.clear(); life.clear(); boarded = 0; begin(); view(0, true); veilTo = 0;
+    quiz = null; closed = 0; outdoors(); album = null; shot1 = false; picked = false; KIT.over = KIT.wake = false; KIT.log.replays++; scene = 'play'; press.clear(); life.clear(); boarded = 0; begin(); view(0, true); veilTo = 0;
   }
   function finish() { phase = 'over'; scene = 'end'; t = 0; closed = Date.now(); KIT.over = KIT.wake = true; KIT.log.finished++; sound.hornOff(); show.stars = []; show.paper = []; show.balloons = []; show.bits = []; save(); }
   const gloom = () => (['over', 'quiz', 'right'].includes(phase) ? 1 : phase === 'party' ? ease(Math.max(0, Math.min(1, (t - TUNING.party) / TUNING.fade))) : 0); // 画面全体の暗さ
@@ -389,7 +426,7 @@ const GAME = (() => {
     const src = gl.domElement, k = src.width / KIT.w, near0 = span(pos - cars.length - 0.6, pos + 0.75, 1.75), ps = (inShed ? near0 : [...near0, ...near0.map((p) => p.clone().setY(0).add(V3(0, 0, 1.8)))]).map(project), xs = ps.map((p) => p.x), ys = ps.map((p) => p.y), f = frame(), want = f.pw / f.ph; let x0 = Math.min(...xs) - 12, x1 = Math.max(...xs) + 12, y0 = Math.min(...ys) - 14, y1 = Math.max(...ys) + 22, w = x1 - x0, h = y1 - y0;
     if (w / h > want) { const d = w / want - h; y0 -= d * 0.6; h += d; } else { const d = h * want - w; x0 -= d / 2; w += d; } w = Math.min(w, KIT.w); h = Math.min(h, KIT.h); x0 = Math.max(0, Math.min(KIT.w - w, x0)); y0 = Math.max(0, Math.min(KIT.h - h, y0));
     const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(src, x0 * k, y0 * k, w * k, h * k, 0, 0, c.width, c.height);
-    const seen = [...new Map(log.roads.map((q) => [q.join(), q])).values()].map(([a, b]) => sticker(world.signs[a][b].badge.geometry)), met = [...new Set(log.jams)].filter((q) => q !== 'くじら').slice(0, 5).map((q) => sticker(PEOPLE.includes(q) ? rider(q).stand : jamShape(q)));
+    const seen = [...new Map(log.roads.map((q) => [q.join(), q])).values()].map(([a, b]) => sticker(world.signs[a][b].badge.geometry)), met = [...new Set(log.jams)].filter((q) => q !== C.call.kind).slice(0, 5).map((q) => sticker(PEOPLE.includes(q) ? rider(q).stand : C.jam(q)));
     album = { photo: c, seen, met, person: log.person, cargo: log.cargo };
   }
 
@@ -405,6 +442,7 @@ const GAME = (() => {
   const settled = (c) => c && Math.hypot(c.x - L.slots[c.slot].x, c.y - L.slots[c.slot].y) < 2;
   const waiters = () => queue.filter(Boolean), zoneBox = (i) => box(['お客さん', '荷物'][i], L.zones[i], L.zones[i].w, L.zones[i].h);
   function targets() {
+    if (phase === 'enter') return []; if (phase === 'course') return chosen < 0 && t > 0.4 && steady() ? [...COURSES.map((_, k) => cardBox(k)), box('つなぐ', L.undo2)] : [];
     if (phase === 'park') return controls().filter((c) => c.id === '汽笛' || c.id === 'アクセル'); if (phase === 'parked') return canDim() ? [bulb()] : []; if (phase === 'title') return veilTo ? [] : [startBox()]; if (phase === 'over') return offerOn() ? [againBox()] : []; if (phase === 'quiz') return keys(); if (['leave', 'dark', 'party', 'right'].includes(phase)) return [];
     if (atGate()) return picked ? [] : [...ends(), ...roads()];
     if (phase === 'ride') { const j = waiting(); return j ? [...controls().filter((c) => c.id === '汽笛' || c.id === '駅へ戻る'), box(j.kind, jamSpot(j))] : controls(); }
@@ -413,7 +451,7 @@ const GAME = (() => {
     const list = !tray.length ? [] : [...tray.map((c, i) => box((phase === 'build' ? '部品' : '車両') + (i + 1), c)), box('つなぐ場所', aim())];
     if (canUndo()) list.push(box('取り外す', L.undo));
     if (phase === 'built') list.push(box('貨車へ', L.go));
-    if (canGo()) list.push(box('乗せる', L.go));
+    if (canGo()) list.push(box(morn ? 'コースへ' : '乗せる', L.go));
     return list;
   }
 
@@ -430,65 +468,82 @@ const GAME = (() => {
     loose = null; phase = 'clank'; t = 0; shock = 0;
   }
   function puff(big) { X.set(0.33, 1.32, 0).applyMatrix4(loco.matrixWorld); if (inTunnel(X.x)) return; puffs.push({ p: X.clone(), t: 0, big, w: Math.random() - 0.5 }); if (puffs.length > PUFFS) puffs.shift(); }
-  function toot() { tooted = 0; hornAt = clock; sound.hornOn(); const j = phase === 'ride' && plan.find((q) => !q.done); if (j && byHorn(j) && j.stop - pos < 6) help(j); else if (way() && phase === 'ride' && Math.abs(near(WHALE.x, xAt(pos)) - xAt(pos)) < 14 && world.callWhale()) sound.splash(); } // 近くにいれば、汽笛に応える
+  function toot() { tooted = 0; hornAt = clock; sound.hornOn(); const j = phase === 'ride' && plan.find((q) => !q.done); if (j && byHorn(j) && j.stop - pos < 6) help(j); else if (way() && phase === 'ride' && Math.abs(near(C.call.x, xAt(pos)) - xAt(pos)) < 14 && world.callWhale()) callSound(); } // 近くにいれば、汽笛に応える
   function depart() { clear(); start = pos; goal = railLength() + HALT; cheered = false; tray.forEach(drop); tray = []; picked = false; plot(); phase = 'ride'; brake = false; t = 0; v = 0; throttle = 0; lastPress = 9; press.clear(); setGhost(null); life.soon(2 + Math.random() * 3); toot(); save(); }
 
   /* --- 道中の出来事。列車は手前で自然に止まり、どれも触れば必ず通れる。時間制限や失敗はない --- */
-  const PLACES = [[[14, 45], [17, 54]], [[14.5, 54], [15, 50]], [[14, 52], [54]]], HORNS = ['うし', 'ひつじ', 'にわとり', 'くじら']; // 起きる場所（駅から見た位置）。[駅][道]
+  const callSound = () => { if (course) { sound.rocket(); [784, 988, 1175, 1568].forEach((f, i) => setTimeout(() => KIT.sound(f, 0.25, 'triangle', 1.02), 250 + i * 130)); } else sound.splash(); }; // くじら / 竜
+  const BEASTS = ['うし', 'ひつじ', 'にわとり', 'ひつじ雲'], HORNS = [...BEASTS, 'くじら', 'りゅう', 'かみなり'], CRY = { ひつじ雲: 'ひつじ' }; // 汽笛で片づくもの
   let plan = [], bagJ = [], pull = null, solved = 0; // plan=この区間で起きること / pull=木をつかんでいる指
-  const shape = (kind) => { const m = new THREE.Mesh(jamShape(kind), material); m.castShadow = m.receiveShadow = true; world3.add(m); return m; };
+  const shape = (kind) => { const m = new THREE.Mesh(C.jam(kind), material); m.castShadow = m.receiveShadow = true; world3.add(m); return m; };
   const waiting = () => (phase === 'ride' ? plan.find((j) => j.met && !j.done) : null), coming = () => plan.find((j) => !j.done || j.after < 0.9);
-  function sweep() { plan.forEach((j) => { j.list.forEach((q) => world3.remove(q.o)); j.extra?.forEach((m) => world3.remove(m)); }); plan = []; pull = null; }
+  function sweep() { plan.forEach((j) => { j.list.forEach((q) => world3.remove(q.o)); if (j.arch) world3.remove(j.arch); j.extra?.forEach((m) => world3.remove(m)); }); plan = []; pull = null; }
   function draw1() { // 同じ出来事が続かないように、袋から順に引く
-    const ok = (k) => k !== '迷子' || open('person').length > 0; if (!bagJ.some(ok)) bagJ = ['動物', '木', '岩', '迷子'].map((k) => ({ k, o: Math.random() })).sort((a, b) => a.o - b.o).map((q) => q.k); return bagJ.splice(bagJ.findIndex(ok), 1)[0];
+    const ok = (k) => k !== '迷子' || open('person').length > 0; if (!bagJ.some(ok)) bagJ = C.bag.map((k) => ({ k, o: Math.random() })).sort((a, b) => a.o - b.o).map((q) => q.k); return bagJ.splice(bagJ.findIndex(ok), 1)[0];
   }
   function plot() { // 出発のたびに、何がどこで起きるかを決める
-    sweep(); legs++; const k = here % 3, r = way(), whale = k === 2 && r === 1; if (whale) put('くじら', WHALE.x - k * LEG + 2.6);
-    const at = PLACES[k][r].map((u) => ({ u, o: Math.random() })).sort((a, b) => a.o - b.o).slice(0, whale ? (Math.random() < 0.5 ? 1 : 0) : legs > 1 && Math.random() < 0.45 ? 2 : 1); for (const { u } of at) put(draw1(), u); plan.sort((a, b) => a.s - b.s);
+    sweep(); legs++; const k = here % 3, r = way(), whale = k === 2 && r === 1, own = C.own?.[k][r]; if (whale) put(C.call.kind, C.call.x - k * LEG + C.call.sign);
+    const at = C.PLACES[k][r].map((u) => ({ u, o: Math.random() })).sort((a, b) => a.o - b.o).slice(0, whale ? (Math.random() < 0.5 ? 1 : 0) : legs > 1 && Math.random() < 0.45 ? 2 : 1); at.forEach(({ u }, i) => put(!i && own ? own : draw1(), u)); /* 雲の上では、道ごとに決まった出来事が1つある */ plan.sort((a, b) => a.s - b.s);
   }
   function put(type, u) {
-    const s = sAt(here * LEG + u), p = railAt(s), snow = here % 3 === 0 && way() === 1 && u < 50, kind = type === '動物' ? any(['うし', 'うし', 'ひつじ', 'にわとり']) : type === '岩' && snow ? '雪玉' : type, j = { kind, u, s, p, stop: s - 1.75, list: [], met: false, done: false, after: 0, wait: 0, bump: 9, pull: 0 };
+    const s = sAt(here * LEG + u), p = railAt(s), snow = !course && here % 3 === 0 && way() === 1 && u < 50, kind = type === '動物' ? any(['うし', 'うし', 'ひつじ', 'にわとり']) : type === '岩' && snow ? '雪玉' : type, j = { kind, u, s, p, stop: s - 1.75, list: [], met: false, done: false, after: 0, wait: 0, bump: 9, pull: 0 };
     const add = (o, x, z, ry = 0, size = 1, y = 0.1) => { const q = { o, x, y, z, ry, size, t: -1, r: Math.random() * 6 }; j.list.push(q); return q; };
-    if (HORNS.slice(0, 3).includes(kind)) { const n = any([1, 2, 2, 3]); for (let i = 0; i < n; i++) add(shape(kind), i * 0.28, (i - (n - 1) / 2) * 0.95, kind === 'うし' ? any([0.5, -0.4, 2.7]) : any([0, 0.6, -0.6]), kind === 'うし' ? 1.15 : 1.5); }
+    if (kind === 'かみなり') { const q = add(shape(kind), 0, -0.1, 0, 1.25, 0.25); q.o.castShadow = false; }
+    else if (kind === 'ほし') [[0.1, -0.85], [0.35, 0], [0, 0.85]].forEach(([x, z], i) => add(shape(kind), x, z, [0.25, -0.2, 0.15][i], 1.05, 0.08 + (i === 1 ? 0.3 : 0)));
+    else if (kind === 'わたあめ') [[0, -0.5, 0], [0.1, 0.45, 0], [0, 0, 0.62]].forEach(([x, z, y], i) => add(shape(kind), x, z, i * 0.7, 1.15, y + 0.05));
+    else if (kind === 'ききゅう') add(shape(kind), 0, 0, 0.3, 1.15, 0.05);
+    else if (kind === 'あめ雲') { add(shape(kind), 0, -0.2, 0, 1.25, 0.35); j.arch = new THREE.Mesh(C.jam('にじの門'), material); j.arch.visible = false; world3.add(j.arch); }
+    else if (BEASTS.includes(kind)) { const n = any([1, 2, 2, 3]); for (let i = 0; i < n; i++) add(shape(kind), i * 0.28, (i - (n - 1) / 2) * 0.95, kind === 'うし' ? any([0.5, -0.4, 2.7]) : any([0, 0.6, -0.6]), kind === 'うし' ? 1.15 : 1.5); }
     else if (kind === '木') add(shape('木'), 0, 0, 0.12);
     else if (kind === '岩' || kind === '雪玉') [[0, -0.42, 0], [0.1, 0.36, 0], [-0.05, -0.02, 0.44]].forEach(([x, z, y], i) => add(shape(kind), x, z, i * 2, 1.25, y + 0.05));
     else if (kind === '迷子') { const who = any(PEOPLE), o = new THREE.Group(), m = new THREE.Mesh(rider(who).stand, material); m.castShadow = true; o.add(m); o.m = m; world3.add(o); const q = add(o, -0.5, 1.05, 0.2, 1.35, 0); q.who = who; }
     else { // くじらの標識。上の信号が、赤から緑に変わる
-      const m = new THREE.Mesh(jamSign ??= whaleSign(whaleShape), material); add(m, 0, -1.3, 0, 1.4, 0); world3.add(m); j.extra = ['#ff3b30', '#39d353'].map((c, i) => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), new THREE.MeshBasicMaterial({ color: '#333' })); l.userData = { on: c, x: i ? 0.38 : -0.38 }; world3.add(l); return l; });
+      const m = new THREE.Mesh(jamSign[course] ??= C.sign(), material); add(m, 0, -1.3, 0, 1.4, 0); world3.add(m); j.extra = ['#ff3b30', '#39d353'].map((c, i) => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), new THREE.MeshBasicMaterial({ color: '#333' })); l.userData = { on: c, x: i ? 0.38 : -0.38 }; world3.add(l); return l; });
     }
     plan.push(j); return j;
   }
-  let jamSign = null;
+  const jamSign = [];
   const byHorn = (j) => HORNS.includes(j.kind);
-  const jamSpot = (j) => { const p = project(V3(0, j.kind === 'くじら' ? 0.6 : 0.5, j.kind === 'くじら' ? WHALE.z - j.p.z : j.kind === '迷子' ? 1 : 0).add(j.p)), h = L.S / 2; return { x: Math.max(L.l + L.S + h + 6, Math.min(L.xr, p.x)), y: Math.max(h + 2, Math.min(L.low - h - 2, p.y)) }; }; // 触れる範囲。ボタンと重ならない
-  function meet(j) { j.met = brake = true; v = throttle = 0; sound.squeal(2.5); sound.steam(); if (j.kind === '迷子') sound.voice(j.list[0].who, 2); else if (byHorn(j) && j.kind !== 'くじら') sound.voice(j.kind); }
+  const jamSpot = (j) => { const p = project(V3(0, j.kind === C.call.kind ? 0.6 + course : ['かみなり', 'あめ雲', 'ききゅう'].includes(j.kind) ? 0.9 : 0.5, j.kind === C.call.kind ? C.call.z - j.p.z : j.kind === '迷子' ? 1 : 0).add(j.p)), h = L.S / 2; return { x: Math.max(L.l + L.S + h + 6, Math.min(L.xr, p.x)), y: Math.max(h + 2, Math.min(L.low - h - 2, p.y)) }; }; // 触れる範囲。ボタンと重ならない
+  function meet(j) { j.met = brake = true; v = throttle = 0; sound.squeal(2.5); sound.steam(); if (j.kind === '迷子') sound.voice(j.list[0].who, 2); else if (j.kind === 'かみなり') sound.boom(false); else if (byHorn(j) && j.kind !== C.call.kind) sound.voice(CRY[j.kind] ?? j.kind); }
   // 触るか、汽笛を鳴らすたびに、1つ片づく
   function help(j) {
     if (j.done || j.wait > 0) return; const left = j.list.filter((q) => q.t < 0), q = left[left.length - 1], at = (o) => project(o.position); j.bump = 0; if (navigator.vibrate) navigator.vibrate(18);
-    if (j.kind === 'くじら') { j.wait = 1.5; { world.callWhale(); sound.splash(); cars.flatMap((c) => c.riders).slice(0, 2).forEach((p, i) => sound.voice(p.kind, i)); } return; }
+    if (j.kind === C.call.kind) { j.wait = course ? 2.4 : 1.5; { world.callWhale(); callSound(); cars.flatMap((c) => c.riders).slice(0, 2).forEach((p, i) => sound.voice(p.kind, i)); } return; }
     if (!q) return;
     if (j.kind === '迷子') { const c = open('person')[0]; q.t = 0; j.wait = 0.8; j.who = q.who; if (!c) return; log.person++; const o = q.o; j.list = []; const p = { kind: q.who, o, seat: SEATS[c.kind][c.riders.length], from: here }; c.riders.push(p); hops.push({ r: p, c, t: 0, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.x, n: chain++ }); sound.voice(q.who, 3); return; }
-    q.t = 0; q.way = q.z > 0.1 || left.length % 2 ? 1 : -1; if (j.kind === '木' || j.kind === '岩' || j.kind === '雪玉') { sound.knock(j.list.length - left.length); sparkle(at(q.o), j.kind === '雪玉' ? '#dff0fa' : j.kind === '木' ? '#7cc257' : '#b8b9b2'); } else sound.voice(j.kind, j.list.length - left.length);
+    q.t = 0; q.way = q.z > 0.1 || left.length % 2 ? 1 : -1; if (['かみなり', 'あめ雲', 'ほし', 'わたあめ', 'ききゅう'].includes(j.kind)) { soft(j, q, j.list.length - left.length); if (left.length === 1) j.wait = { かみなり: 1.3, あめ雲: 1.5, ききゅう: 0.9 }[j.kind] ?? 0.6; return; } if (j.kind === '木' || j.kind === '岩' || j.kind === '雪玉') { sound.knock(j.list.length - left.length); sparkle(at(q.o), j.kind === '雪玉' ? '#dff0fa' : j.kind === '木' ? '#7cc257' : '#b8b9b2'); } else sound.voice(CRY[j.kind] ?? j.kind, j.list.length - left.length);
     if (left.length === 1) j.wait = 0.6; else KIT.sound(440 * 2 ** ((j.list.length - left.length) / 6), 0.16, 'triangle', 1.2);
+  }
+  function soft(j, q, n) { // 雲の上の物が片づくとき
+    const p = project(q.o.position); sparkle(p, { かみなり: '#ffffff', あめ雲: '#9fd8fb', ほし: '#ffe680', わたあめ: '#ffb3cf', ききゅう: '#ff8f9c' }[j.kind]);
+    if (j.kind === 'かみなり') { q.o.geometry = C.jam('にこにこ雲'); [523, 659, 784].forEach((f, i) => setTimeout(() => KIT.sound(f, 0.25, 'triangle', 1.02), i * 120)); } // おこり顔が、笑顔になる
+    else if (j.kind === 'あめ雲') { q.o.geometry = C.jam('にこにこ雲'); j.arch.visible = true; j.grow = 0; [523, 587, 659, 698, 784, 880, 988].forEach((f, i) => setTimeout(() => KIT.sound(f, 0.3, 'triangle', 1), i * 110)); } // 雨がやんで、虹の門がかかる
+    else if (j.kind === 'ほし') KIT.sound([784, 988, 1319][n % 3], 0.5, 'triangle', 1.04); else if (j.kind === 'わたあめ') { sound.pop(1 + n * 0.15); cars.flatMap((c) => c.riders).slice(n, n + 1).forEach((r) => sound.voice(r.kind, 1)); } else { sound.rocket(); sound.voice('くま', 1); }
   }
   function tug(j, d) { j.pull = Math.min(1, d / 90); if (j.pull >= 1) { pull = null; help(j); } } // 木は、引っぱった分だけ動く
   function jams(dt) {
     for (const j of plan) {
       j.bump += dt; if (j.done) j.after += dt; else if (j.wait > 0 && (j.wait -= dt) <= 0) { j.done = true; solved++; log.jams.push(j.who ?? j.kind); tooted = 0; KIT.sound(523, 0.16, 'triangle', 1.02); KIT.sound(784, 0.4, 'triangle', 1.02); sparkle(jamSpot(j), '#8fe0a8'); }
-      if (!pull && j.pull < 1) j.pull = Math.max(0, j.pull - dt * 1.5); for (const q of j.list) if (q.t >= 0) q.t += dt;
+      if (j.grow !== undefined) j.grow += dt; if (!pull && j.pull < 1) j.pull = Math.max(0, j.pull - dt * 1.5); for (const q of j.list) if (q.t >= 0) q.t += dt;
     }
   }
   function placeJams() {
     for (const j of plan) {
       const nudge = j.bump < 0.4 ? Math.sin(j.bump * 32) * (1 - j.bump / 0.4) * 0.12 : 0, a = railAt(j.s + 0.2), b = railAt(j.s - 0.2), yaw = Math.atan2(b.z - a.z, a.x - b.x);
       for (const q of j.list) {
-        const u = Math.min(1, Math.max(0, q.t) / 0.75), beast = HORNS.slice(0, 3).includes(j.kind), e = 1 - (1 - u) ** 2, side = q.way ?? 1; let x = q.x, y = q.y, z = q.z, rx = 0, rz = 0, ry = q.ry;
+        const u = Math.min(1, Math.max(0, q.t) / 0.75), beast = BEASTS.includes(j.kind), w0 = Math.max(0, q.t), e = 1 - (1 - u) ** 2, side = q.way ?? 1; let x = q.x, y = q.y, z = q.z, rx = 0, rz = 0, ry = q.ry;
         if (beast) { z += e * (2.1 + j.list.indexOf(q) * 0.8 - q.z); x += e * (0.5 + side * 0.3); y += u > 0 && u < 1 ? Math.abs(Math.sin(u * Math.PI * 3)) * 0.35 : Math.abs(Math.sin(clock * 2 + q.r)) * 0.02; y -= e * 0.12; ry += e * (side > 0 ? -1 : 1); rz = Math.sin(clock * 1.6 + q.r) * 0.03 + nudge; }
         else if (j.kind === '木') { const w = Math.max(e, j.pull * 0.35); z += w * 2.5; x += w * 0.5; ry += w * 1.35 + nudge; y += Math.sin(u * Math.PI) * 0.5 - e * 0.1; }
         else if (j.kind === '岩' || j.kind === '雪玉') { z += e * (2.3 + j.list.indexOf(q) * 0.7 - q.z); x += e * side * 0.7; y += Math.sin(u * Math.PI) * 0.9 - e * (q.y + 0.1); rx = e * 5 * side; x += nudge * 0.6; }
         else if (j.kind === '迷子') { y += Math.abs(Math.sin(clock * 5)) * 0.16; rz = Math.sin(clock * 6) * 0.1; }
-        const c = Math.cos(yaw), n = Math.sin(yaw); q.o.position.set(j.p.x + x * c + z * n, j.p.y + y, j.p.z - x * n + z * c); q.o.rotation.set(rx, j.kind === '迷子' ? ry : yaw + ry, rz); q.o.scale.setScalar(q.size);
+        else if (j.kind === 'かみなり' || j.kind === 'あめ雲') { const g = Math.min(1, w0 / 1.6), h = g * g * (3 - 2 * g); ry = -yaw - 0.5; y += Math.sin(clock * 2.2) * 0.07 + h * 4.6; z += h * -2.4; x += nudge + (q.t < 0 && j.kind === 'かみなり' ? Math.sin(clock * 17) * 0.014 : 0); q.o.visible = w0 < 4; }
+        else if (j.kind === 'ほし') { const g = Math.min(1, w0 / 1.5); ry = -yaw - 0.5 + q.ry * 0.6 + g * 9; rz = Math.sin(clock * 3 + q.r) * 0.12 + nudge; y += (q.t < 0 ? Math.abs(Math.sin(clock * 2.6 + q.r)) * 0.1 : 0) + g * g * 9; x += g * side * 1.6; z -= g * 2.5; q.o.visible = g < 1; }
+        else if (j.kind === 'わたあめ') { const g = Math.min(1, w0 / 0.6), h = g * g; x += nudge * 0.5 - h * 2.2; y += Math.sin(g * Math.PI) * 0.9 + h * 0.5; z *= 1 - h; rz = Math.sin(clock * 2 + q.r) * 0.03; q.k = 1 - h; q.o.visible = g < 1; } // 列車のほうへ飛んで、ぱくっと消える
+        else if (j.kind === 'ききゅう') { const g = Math.min(1, w0 / 3.2); y += Math.abs(Math.sin(clock * 1.6)) * 0.05 + g * g * 13; x += g * 1.5; z -= g * 3; rz = Math.sin(clock * 1.3) * 0.05 + nudge; ry = -yaw - 0.3; q.o.visible = g < 1; }
+        const c = Math.cos(yaw), n = Math.sin(yaw); q.o.position.set(j.p.x + x * c + z * n, j.p.y + y, j.p.z - x * n + z * c); q.o.rotation.set(rx, j.kind === '迷子' ? ry : yaw + ry, rz); q.o.scale.setScalar(Math.max(0.001, q.size * (q.k ?? 1)));
       }
+      if (j.arch?.visible) { const u = Math.min(1, j.grow / 1.1), g = u < 1 ? ease(u) * (1 + 0.16 * Math.sin(u * Math.PI)) : 1; j.arch.position.set(j.p.x + 0.9, j.p.y - 0.1, j.p.z - 1.17); j.arch.rotation.y = Math.PI / 2 + yaw; j.arch.scale.set(Math.max(0.01, g), Math.max(0.01, g), 1); }
       j.extra?.forEach((l, i) => { const on = (j.done || j.wait > 0) === (i === 1); l.material.color.set(on && (i === 1 || clock % 0.9 < 0.6) ? l.userData.on : '#59636a'); const c = Math.cos(yaw), n = Math.sin(yaw); l.position.set(j.p.x + l.userData.x * c - 1.14 * n, j.p.y + 3.98, j.p.z - l.userData.x * n - 1.14 * c); });
     }
   }
@@ -515,14 +570,14 @@ const GAME = (() => {
     const x = xAt(pos), dark = inTunnel(x), speed = Math.abs(v);
     if (Math.floor(pos / 0.5) !== Math.floor(old / 0.5) && (throttle > 0.05 || phase === 'stop')) { sound.chuff(Math.max(0.2, throttle), chuffN++ % 4 === 0, dark); puff(0.7 + throttle * 0.6); }
     [0, 0.17, 0.62, 0.79].forEach((k, i) => { if (gauge(k, pos) !== gauge(k, old)) sound.joint(i % 2 === 0, speed); });
-    if (way() && here % 3 < 2 && !cheered && phase === 'ride' && x - here * LEG > [33, 30][here % 3]) { cheered = true; tooted = 0; cars.flatMap((c) => c.riders).slice(0, 2).forEach((q, i) => sound.voice(q.kind, i)); } // 見どころで、乗っている人が喜ぶ
+    if (way() && here % 3 < 2 && !cheered && phase !== 'enter' && phase === 'ride' && x - here * LEG > C.cheer[here % 3]) { cheered = true; tooted = 0; cars.flatMap((c) => c.riders).slice(0, 2).forEach((q, i) => sound.voice(q.kind, i)); } // 見どころで、乗っている人が喜ぶ
     if (goal - pos < 0.004) { const w = way(); v = throttle = 0; here++; setRail(here, w); pos = HALT; goal = railLength() + HALT; turned = 9; sound.steam(); arrive(); }
   }
 
   /* --- 街の暮らし。対向列車は、くじらの前や出発の直前には来ない --- */
   function town(dt) {
-    if (phase === 'over' || inShed) return; const x = xAt(pos), w = plan.find((j) => j.kind === 'くじら' && !j.done), riding = phase === 'ride' || phase === 'stop' || phase === 'title'; ways[here] = riding ? way() : 1;
-    life.update(dt, clock, cam.look.x, { x, way: way(), ways: { ...ways, [here + 1]: 1 }, riding, hold: inShed || phase === 'leave' || (w && w.s - pos < 24), still: inShed || phase === 'board' || phase === 'build' || (phase === 'ready' || phase === 'built'), v: riding ? v : 0, say }, camera);
+    if (phase === 'over' || inShed) return; const x = xAt(pos), w = plan.find((j) => j.kind === C.call.kind && !j.done), riding = phase === 'ride' || phase === 'stop' || phase === 'title' || phase === 'enter'; ways[here] = riding ? way() : 1;
+    life.update(dt, clock, cam.look.x, { x, way: way(), ways: { ...ways, [here + 1]: 1 }, riding, hold: inShed || phase === 'leave' || phase === 'enter' || (w && w.s - pos < 24), still: inShed || phase === 'board' || phase === 'build' || (phase === 'ready' || phase === 'built'), v: riding ? v : 0, say }, camera);
     const tail = xAt(pos - cars.length - 1); let ring = false; for (const g of world.gates) { const q = near(g.x, x), mine = riding && way() === 0 && x > q - 12 && tail < q + 0.8; g.shut = mine || life.trainNear(q, 0); g.down = Math.max(0, Math.min(1, g.down + (g.shut ? 1.4 : -1.4) * dt)); ring ||= mine && phase !== 'title'; } // 踏切
     if (ring && clock >= bellAt) { sound.bell(); bellAt = clock + 0.45; }
   }
@@ -548,7 +603,7 @@ const GAME = (() => {
     flying(dt); stroll(dt); for (const c of cars) c.squash += dt;
     flash += dt; veil = Math.max(0, Math.min(1, veil + Math.sign(veilTo - veil) * dt / 0.55)); town(dt); sound.music(phase === 'title' ? 0 : tone, moving(), !['dark', 'party', 'over', 'quiz', 'right'].includes(phase)); if (phase === 'quiz') { think(dt); return; } if (phase === 'right') { if (t > 2.4) veilTo = 1; if (veil >= 1) restart(); return; } if (phase === 'title') { parade(dt); return; } if (['leave', 'park', 'parked', 'dark', 'party'].includes(phase)) { homing(dt); return; }
     if (scene === 'end') return;
-    if (phase === 'board') { boarding(dt); return; } if (phase === 'alight') { alight(dt); return; }
+    if (phase === 'course') { choosing(); return; } if (phase === 'enter') { enter(dt); return; } if (phase === 'board') { boarding(dt); return; } if (phase === 'alight') { alight(dt); return; }
     if (undoId !== null && phase === 'ready' && yard && cars.length && t > 0.12) undo(); // 押し続けると、続けて外れる
     if (phase === 'off') { if (from.car && t > 0.2) pos = from.pos - ease(Math.min(1, (t - 0.2) / 0.3)); if (t >= (from.car ? 0.5 : 0.3)) { if (from.car) freeCar(from.car); else { loco.remove(from.part); from.part.geometry.dispose(); loco.parts.pop(); design.pop(); step--; } undone(); } }
     else if (phase === 'snap') { if (t >= TUNING.snapTime) clank(); }
@@ -576,7 +631,7 @@ const GAME = (() => {
     world.signs.forEach((two, k) => two.forEach((q, r) => { // 選んだ道の看板は、大きくなって弾む
       q.m.position.x = near(k * LEG + q.x - k * LEG, cam.look.x); const mine = k === here % 3 && (atGate() || early()), on = k === here % 3 && early() && r === way(), b = on && turned < 0.6 ? Math.sin((turned / 0.6) * Math.PI) * 0.35 : 0, to = on ? 1.6 : mine ? 1.25 : 1.3; q.s = (q.s ?? 1) + (to - (q.s ?? 1)) * Math.min(1, dt * 10); q.m.scale.setScalar(q.s + b); q.m.visible = k !== here % 3 || (r === 1 && !atGate()); /* 手前の看板は、道中の出来事を隠すので出さない */ q.m.rotation.y = on ? Math.sin(clock * 2) * 0.25 : 0; }));
     arrows.forEach((a, i) => { a.visible = early(); if (!a.visible) return; const u = (clock * 0.55 + i / arrows.length) % 1; seat(a, FORK - 2.6 + u * 13.5); a.position.y += 0.42; a.scale.setScalar(Math.sin(u * Math.PI) ** 0.6 * (turned < 0.5 ? 1.35 : 1)); }); // 選んだ線路の上を、矢印が流れる
-    placeJams(); sky(dt); view(dt); world.update(cam.look.x, dt, clock, tooted, !world3.userData.ready); world3.userData.ready = true;
+    placeJams(); sky(dt); view(dt); world.update(cam.look.x, dt, clock, tooted, fresh); fresh = false; cardsDraw(dt);
     sun.target.position.copy(cam.look); sun.position.copy(cam.look).add(V3(7, 15, 9)); sun.target.updateMatrixWorld();
     for (const g of queue) g?.list.forEach((m, k) => { // 待つ人は、いつも正面を向く
       const on = g === held || g.rush || g.demo, hop = on ? 0 : Math.abs(Math.sin(clock * 3.2 + g.slot * 1.3 + k * 0.9)) * 5, shake = g.no < 0.5 ? Math.sin(g.no * 38) * (1 - g.no * 2) * 7 : 0;
@@ -600,7 +655,7 @@ const GAME = (() => {
     }
     if (ghost) { const on = !!grab; ghost.visible = phase === 'ready' || phase === 'build'; ghostMat.opacity = (on ? 0.62 : 0.4) + Math.sin(clock * (on ? 9 : 4)) * 0.16; if (ghost.userData.where === 'joint') { seat(ghost, joint()); ghost.position.y += 0.01; } else { ghost.position.copy(loco.position); ghost.quaternion.copy(loco.quaternion); } }
     for (let i = 0; i < PUFFS; i++) { const p = puffs[i]; if (p) { const u = p.t / 1.5; O.position.copy(p.p); O.quaternion.identity(); O.scale.setScalar(p.big * (0.16 + 0.62 * Math.sqrt(u)) * Math.min(1, (1 - u) * 2.2)); } else O.scale.setScalar(0); O.updateMatrix(); smoke.setMatrixAt(i, O.matrix); } smoke.instanceMatrix.needsUpdate = true;
-    badges(dt); gl.render(world3, camera); if (shoot) { shoot = false; if (!inShed) { hemi.color.set('#fff4e2'); hemi.intensity = 2.5; sun.color.set('#ffe6bd'); sun.intensity = 2; gl.render(world3, camera); } takePhoto(); sky(0); gl.render(world3, camera); } // 外でとる写真は、フラッシュで明るく
+    badges(dt); gl.render(world3, camera); if (shoot) { shoot = false; if (!inShed) { hemi.color.set('#fff4e2'); hemi.intensity = course ? 1.5 : 2.5; sun.color.set('#ffe6bd'); sun.intensity = course ? 1.5 : 2; gl.render(world3, camera); } takePhoto(); sky(0); gl.render(world3, camera); } // 外でとる写真は、フラッシュで明るく
   }
   /* お客さんの場所と、荷物の場所。2枚の台を絵に描いて、待つ人のうしろに浮かべる */
   const plat = [0, 1].map(() => { const c = document.createElement('canvas'), map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map, transparent: true, fog: false, depthWrite: false })); m.visible = false; world3.add(m); return { c, map, m, key: '' }; });
@@ -632,7 +687,7 @@ const GAME = (() => {
   }
   const tri = (g, x, s) => { g.beginPath(); g.moveTo(x - s * 0.5, -s * 0.75); g.lineTo(x + s * 0.7, 0); g.lineTo(x - s * 0.5, s * 0.75); g.closePath(); g.fill(); g.stroke(); };
   function bubble(j) { // 何をすればよいかを、ボタンと同じ絵で見せる
-    const g = KIT.g, p = jamSpot(j), r = L.S * 0.23, whale = j.kind === 'くじら', bob = Math.sin(clock * 5) * 3, e = whale ? -1 : 1, x = Math.min(KIT.w - r - 8, p.x + L.S * (whale ? -0.5 : 0.42)), y = Math.max(r + 6, p.y - L.S * (whale ? 0.3 : 0.42)) + bob; g.fillStyle = '#fff'; g.beginPath(); g.moveTo(x - e * r * 0.75, y + r * 0.45); g.lineTo(x - e * r * 1.05, y + r * 1.25); g.lineTo(x - e * r * 0.1, y + r * 0.9); g.fill(); KIT.circle(x, y, r, '#fff');
+    const g = KIT.g, p = jamSpot(j), r = L.S * 0.23, whale = j.kind === C.call.kind, bob = Math.sin(clock * 5) * 3, e = whale ? -1 : 1, x = Math.min(KIT.w - r - 8, p.x + L.S * (whale ? -0.5 : 0.42)), y = Math.max(r + 6, p.y - L.S * (whale ? 0.3 : 0.42)) + bob; g.fillStyle = '#fff'; g.beginPath(); g.moveTo(x - e * r * 0.75, y + r * 0.45); g.lineTo(x - e * r * 1.05, y + r * 1.25); g.lineTo(x - e * r * 0.1, y + r * 0.9); g.fill(); KIT.circle(x, y, r, '#fff');
     const c = byHorn(j) ? '#e39a12' : '#2f6fb0', u = (clock % 1.3) / 1.3, move = j.kind === '木' ? [Math.sin(u * Math.PI) * 0.16, Math.sin(u * Math.PI) * 0.28] : byHorn(j) ? [0, 0] : [0, Math.abs(Math.sin(clock * 5)) * -0.22]; g.save(); g.translate(x, y); g.scale(r * 1.05, r * 1.05); g.translate(move[0] - (byHorn(j) ? 0 : 0.14), move[1]); g.fillStyle = g.strokeStyle = c; g.lineWidth = 0.12; g.lineJoin = g.lineCap = 'round'; (byHorn(j) ? ICON.horn : ICON.hand)(g); g.restore();
   }
   const go = (strong) => button(L.go, L.S * (strong ? 0.42 + Math.sin(clock * 6) * 0.03 : 0.39), '#3a9d5d', false, ICON.next); // 「次へ」。色・絵・場所を、どの場面でも変えない
@@ -719,7 +774,11 @@ const GAME = (() => {
       const b = mid(startBox()), k = 1 + Math.sin(clock * 4) * 0.035, w = S * 1.42 * k, h = S * 0.8 * k; const pill = (dy, c, q) => { g.fillStyle = c; g.beginPath(); g.roundRect(b.x - w / 2 + q, b.y - h / 2 + q + dy, w - q * 2, h - q * 2, h / 2); g.fill(); }; pill(7, '#235e38', 0); pill(0, '#fff', 0); pill(0, '#3a9d5d', 6);
       g.save(); g.translate(b.x, b.y - h * 0.12); g.scale(h * 0.4, h * 0.4); g.fillStyle = g.strokeStyle = '#fff'; g.lineJoin = g.lineCap = 'round'; ICON.next(g); g.restore(); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `800 ${Math.round(h * 0.21)}px ${ROUND}`; g.fillText('はじめる', b.x, b.y + h * 0.27); return;
     }
-    if (['leave', 'dark', 'party', 'over', 'quiz', 'right'].includes(phase)) return;
+    if (phase === 'course') { // 題と、札の名前。札の角にも、同じ緑の矢印
+      const G = KIT.g; pops('どこへ いく？', KIT.w / 2, cardBox(0).y * 0.5, Math.min(44, cardBox(0).y * 0.58, KIT.w * 0.06), 2); cards.forEach((_, k) => { if (chosen >= 0 && chosen !== k) return; const b = cardBox(k), e = ease(Math.min(1, t / 0.35)), z = Math.min(27, b.w * 0.082); G.globalAlpha = e; G.textAlign = 'center'; G.textBaseline = 'middle'; G.lineJoin = 'round'; G.font = `800 ${z}px ${ROUND}`; G.strokeStyle = '#fff'; G.lineWidth = z * 0.3; const ty = b.y + b.h - z * 1.15, tx = b.x + b.w / 2 - (b.w < 330 ? 18 : 0); G.strokeText(COURSES[k].name, tx, ty); G.fillStyle = '#3a4a6e'; G.fillText(COURSES[k].name, tx, ty); G.globalAlpha = 1; button({ x: b.x + b.w - 26, y: b.y + b.h - 28 }, S * (0.2 + (idle ? Math.abs(Math.sin(clock * 5 + k)) * 0.03 : 0)), '#3a9d5d', false, ICON.next); });
+      if (chosen < 0) button(L.undo2, S * 0.32, '#2e86ab', false, ICON.cars); return;
+    }
+    if (['leave', 'dark', 'party', 'over', 'quiz', 'right', 'enter'].includes(phase)) return;
     if (atGate()) {
       if (picked) return; for (const e of ends()) { const c = mid(e); button(c, S * 0.34, e.id === '乗せる' ? '#e39a12' : '#2e86ab', false, e.id !== '乗せる' ? ICON.cars : arrived() ? ICON.swap : ICON.board); }
       badgeSpot().slice(0, last() ? 1 : 2).forEach((p, r) => button({ x: p.x + S * 0.31, y: p.y + S * 0.31 }, S * (0.17 + (idle ? Math.abs(Math.sin(clock * 5 + r)) * 0.03 : 0)), '#3a9d5d', false, ICON.next)); return; // 札の角にも、同じ緑の矢印
@@ -748,6 +807,7 @@ const GAME = (() => {
       if (phase === 'park') { const hit = targets().find((q) => inside(q, x, y)); if (!hit) return false; press.set(id, hit.id); KIT.react(x, y, hit.id === '汽笛' ? '#ffd166' : '#9cc8f0', 8); if (hit.id === '汽笛') toot(); else lastPress = 0; return true; }
       if (phase === 'parked') { if (!canDim() || !inside(bulb(), x, y)) return false; KIT.react(x, y, '#cfdcff', 14); goodnight(); return true; }
       if (phase === 'title') { if (veilTo || !inside(startBox(), x, y)) return false; KIT.react(x, y, '#ffe08a', 18); KIT.sound(523, 0.3, 'triangle', 1.5); veilTo = 1; return true; }
+      if (phase === 'enter') return false; if (phase === 'course') { if (chosen >= 0 || t < 0.4) return false; if (inside(box('', L.undo2), x, y)) { KIT.react(x, y, '#9fd0ea', 12); KIT.sound(523, 0.2); toYard(); return true; } const k = COURSES.findIndex((_, i) => inside(cardBox(i), x, y)); if (k < 0) return false; pick1(k); return true; }
       if (phase === 'party') { if (t < TUNING.party + TUNING.fade * 0.6 && popAt(x, y)) return true; if (t < TUNING.party) { if (show.lit >= TUNING.flash) { burst(x, y, false); KIT.feedback++; sound.boom(false); } else { KIT.react(x, y, any(HUES), 10); KIT.sound(any([523, 587, 659, 784]), 0.12, 'triangle', 1.2); } } return true; } // 風船は割れる。ほかの所には、小さな花火。続けてたたいたときは、粒だけ
       if (phase === 'over') { if (offerOn() && inside(againBox(), x, y)) ask(); return true; } if (phase === 'quiz') { const k = keys().find((q) => inside(q, x, y)); if (k) press1(k.id, x, y); return true; }
       if (['leave', 'dark', 'right'].includes(phase)) return phase === 'right';
@@ -781,7 +841,7 @@ const GAME = (() => {
       if (canUndo() && inside(box('', L.undo), x, y)) { KIT.react(x, y, '#ffb27a', 10); if (yard && cars.length) undoId = id; undo(); return true; }
       if (phase === 'built' && inside(box('', L.go), x, y)) { KIT.react(x, y, '#3a9d5d', 14); KIT.sound(523, 0.2); toYard(); return true; }
       if ((phase !== 'ready' && phase !== 'build') || grab) return false;
-      if (canGo() && inside(box('', L.go), x, y)) { KIT.react(x, y, '#ffd166', 14); KIT.sound(523, 0.2); toBoard(); return true; }
+      if (canGo() && inside(box('', L.go), x, y)) { KIT.react(x, y, '#3a9d5d', 14); KIT.sound(523, 0.2); if (morn) toCourse(); else toBoard(); return true; }
       if (full()) return false;
       const far = (p) => Math.hypot(p.x - x, p.y - y), goal = box('', aim());
       let c = tray.filter((k) => k && inside(box('', L.slots[k.slot]), x, y, 10)).sort((p, q) => far(p) - far(q))[0];
@@ -804,10 +864,10 @@ const GAME = (() => {
     },
     update, draw, targets,
     hint() {
-      const tap = (p) => ({ type: 'tap', x: p.x, y: p.y }); if (phase === 'park') return tap(pedals()[2]); if (phase === 'parked' || phase === 'title') { const q = targets()[0]; return q ? tap({ x: q.x + q.w / 2, y: q.y + q.h / 2 }) : null; } if (['leave', 'dark', 'party', 'over', 'quiz', 'right'].includes(phase)) return null; if (atGate()) { if (!targets().length) return null; const q = roads()[last() ? 0 : (turns + 1) % 2]; return tap({ x: q.x + L.S / 2, y: q.y + L.S / 2 }); }
+      const tap = (p) => ({ type: 'tap', x: p.x, y: p.y }); if (phase === 'enter') return null; if (phase === 'course') { if (!targets().length) return null; const q = cardBox(TUNING.hintCourse ?? 1); return tap({ x: q.x + q.w / 2, y: q.y + q.h / 2 }); } if (phase === 'park') return tap(pedals()[2]); if (phase === 'parked' || phase === 'title') { const q = targets()[0]; return q ? tap({ x: q.x + q.w / 2, y: q.y + q.h / 2 }) : null; } if (['leave', 'dark', 'party', 'over', 'quiz', 'right'].includes(phase)) return null; if (atGate()) { if (!targets().length) return null; const q = roads()[last() ? 0 : (turns + 1) % 2]; return tap({ x: q.x + L.S / 2, y: q.y + L.S / 2 }); }
       if (phase === 'ride') { const j = waiting(); if (!j) return tap(pedals()[2]); if (j.wait > 0) return null; if (byHorn(j)) return tap(pedals()[1]); const p = jamSpot(j); return j.kind === '木' ? { type: 'drag', from: p, to: { x: p.x - 20, y: p.y + 110 } } : tap(p); } if (phase === 'board') { if (!targets().length) return null; const g = waiters().find((q) => open(q.type).length); if (!g || boarded >= 5) return tap(L.go); const d = aim(); return { type: 'drag', from: { x: L.zones[g.slot].cx, y: L.zones[g.slot].y }, to: { x: d.x, y: d.y } }; } if (!targets().length) return null; if (phase === 'built' || full() || cars.length >= 2) return tap(L.go);
       const d = aim(), c = tray[(step + cars.length) % 3]; return { type: 'drag', from: { x: c.x, y: c.y }, to: { x: d.x, y: d.y } };
     },
-    state: () => ({ day: here - dawn, tone, inShed, album: album && { person: album.person, cargo: album.cargo, seen: album.seen.length, met: album.met.length }, jam: waiting()?.kind ?? null, solved, plan: plan.map((j) => j.kind).join(','), way: way(), scene, phase, yard, demo: demo && { x: demo.x, y: demo.y }, step, round: phase === 'title' ? 0 : step + cars.length + boarded, /* スタート画面の見本の列車は、進み具合に数えない */ cars: cars.length, boarded, aboard: cars.reduce((n, c) => n + c.riders.length, 0), out: out.length, speed: v, throttle, here, x: xAt(pos), left: goal - pos, level, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
+    state: () => ({ course, morn, day: here - dawn, tone, inShed, album: album && { person: album.person, cargo: album.cargo, seen: album.seen.length, met: album.met.length }, jam: waiting()?.kind ?? null, solved, plan: plan.map((j) => j.kind).join(','), way: way(), scene, phase, yard, demo: demo && { x: demo.x, y: demo.y }, step, round: phase === 'title' ? 0 : step + cars.length + boarded, /* スタート画面の見本の列車は、進み具合に数えない */ cars: cars.length, boarded, aboard: cars.reduce((n, c) => n + c.riders.length, 0), out: out.length, speed: v, throttle, here, x: xAt(pos), left: goal - pos, level, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),
   };
 })();
