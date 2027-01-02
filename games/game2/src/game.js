@@ -40,7 +40,7 @@ const GAME = (() => {
   function sky(dt) {
     const go = phase === 'ride' || phase === 'stop' ? Math.max(0, Math.min(1, (pos - HALT) / (goal - HALT))) : 0, want = phase === 'title' ? 0 : Math.min(DAY, here - dawn + go); tone += (want - tone) * Math.min(1, dt * 1.5); if (Math.abs(want - tone) < 0.001) tone = want;
     const k = Math.min(SKY.length - 2, Math.floor(tone)), c = inShed ? blend(DARK, LIT, lamp) : blend(SKY[k], SKY[k + 1], tone - k), night = Math.min(1, Math.max(0, tone - 1.5) / 1.1);
-    world3.background.set(c[0]); world3.fog.color.set(c[1]); hemi.color.set(c[2]); hemi.groundColor.set(c[3]); hemi.intensity = c[4]; sun.color.set(c[5]); sun.intensity = c[6]; world.clouds.material.color.set(c[7]); GLOW.value = inShed ? lamp : night; if (beam.parent !== loco) loco.add(beam); beam.material.opacity = inShed ? 0 : night * 0.42; beam.visible = beam.material.opacity > 0.01;
+    world3.background.set(c[0]); world3.fog.color.set(c[1]); hemi.color.set(c[2]); hemi.groundColor.set(c[3]); hemi.intensity = c[4]; sun.color.set(c[5]); sun.intensity = c[6]; world.clouds.material.color.set(c[7]); GLOW.value = inShed ? lamp : night; if (beam.parent !== loco) loco.add(beam); beam.material.opacity = inShed ? 0 : night * 0.42; beam.visible = beam.material.opacity > 0.01; if (inShed) shed.userData.light(lamp);
   }
 
   // 線路の上に置く。前後の車輪が線路に乗るので、坂では傾く
@@ -58,6 +58,7 @@ const GAME = (() => {
     const slots = [-1, 0, 1].map((k) => ({ x: l + room / 2 + k * g, y: yb })), go = { x: xr, y: yb }, undo = { x: xr, y: yb - S }, low = yb - S / 2;
     const area = (x0, x1, y0, y1) => ({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 });
     L = { slots, go, undo, S, l, top, yb, xr, low, pick: area(l, xr - S / 2, 14, low - 10), ride: area(l + 6, w - mr - 6, 16, low + 6), end: area(l + 6, w - mr - 6, 16, low - 6), title: area(l + 6, w - mr - 6, h * 0.34, low - 4), start: { x: w / 2, y: yb } };
+    const zw = Math.min(room / 2, 290); L.zones = [-1, 1].map((k) => ({ x: l + room / 2 + (k * zw) / 2, y: yb, w: zw - 10, h: S, cx: l + room / 2 + (k * zw) / 2 + 20 })); // 乗せる場面: 左=お客さん、右=荷物
     const xs = slots.map((p) => p.x), ys = slots.map((p) => p.y), x0 = Math.min(...xs) - S / 2 + 4, x1 = Math.max(...xs) + S / 2 - 4, y0 = Math.min(...ys) - S / 2 + 4, y1 = Math.max(...ys) + S / 2 - 2, r = 22;
     const s = new THREE.Shape(), a = (x1 - x0) / 2, b = (y1 - y0) / 2; s.moveTo(-a + r, -b); s.lineTo(a - r, -b); s.quadraticCurveTo(a, -b, a, -b + r); s.lineTo(a, b - r); s.quadraticCurveTo(a, b, a - r, b); s.lineTo(-a + r, b); s.quadraticCurveTo(-a, b, -a, b - r); s.lineTo(-a, -b + r); s.quadraticCurveTo(-a, -b, -a + r, -b);
     panel.geometry.dispose(); panel.geometry = new THREE.ShapeGeometry(s); L.panel = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
@@ -85,7 +86,8 @@ const GAME = (() => {
   function wish() {
     const N = cars.length, long = Math.min(1, N / 8), tail = pos - N - 0.6;
     if (phase === 'title') return fit('title', span(tail, pos + 0.9, 1.45), -0.5, 0.36, 0.9, L.title, 6);
-    if (inShed) return fit('shed', phase === 'park' ? [...span(tail, pos + 2.4, 1.9)] : span(tail, pos + 1.3, 1.9), -0.3, 0.3, 0.95, L.ride, 6.5);
+    if (inShed) return fit('shed', phase === 'park' ? [...span(tail, pos + 2.4, 1.9)] : span(tail, pos + 1.3, 1.9), -0.3, 0.15, 0.95, L.ride, 6.5);
+    if (last() && (atGate() || phase === 'leave')) return fit('end', [...span(tail, pos + 3.2, 1.9), ...span(tail, pos + 1, 0).map((p) => p.setZ(p.z + 1.7))], 0.1, 0.38, 0.9, L.end, 4.6); // 終点。見送るみんなと、列車
     if (atGate() || phase === 'leave') { const o = here * LEG + 13, pts = [...span(Math.min(tail, HALT - N - 0.6), HALT + 1, 1.3), V3(o, 3.4, -6.4), V3(o, 0.2, -6.4), V3(o + 1, 3, 3.6), V3(o + 1, 0, 3.6)]; return fit('gate', pts, -0.85 + 0.35 * long, 0.5, 0.62 + 0.15 * long, L.end, 6); } // 列車と、2本に分かれる所が両方見える
     if (phase === 'alight') return fit('end', [...span(tail, pos + 1, 1.9), ...span(tail, pos + 1, 0).map((p) => p.setZ(p.z + 1.7))], 0.4 - 0.15 * long, 0.42, 0.85, L.end, 4.6);
     if (moving()) {
@@ -151,14 +153,16 @@ const GAME = (() => {
   const spot = (c) => project(V3(0, 0.62, 0).add(c.obj.position));
   const nearest = (type, x, y) => open(type).map((c) => { const p = spot(c); return { c, d: Math.hypot(p.x - x, p.y - y) }; }).sort((a, b) => a.d - b.d)[0];
   function body(kind) { const o = new THREE.Group(), m = new THREE.Mesh(rider(kind).stand, material); m.position.y = -MID; o.add(m); o.m = m; world3.add(o); return o; }
-  function call(i) { // 空いた所へ、次の列が歩いてくる。席が空いている種類（人・荷物）は、必ず並ぶ
-    const can = ['person', 'cargo'].filter((k) => open(k).length), lack = can.filter((k) => !queue.some((q) => q?.type === k)), type = lack.length ? any(lack) : Math.random() < 0.62 ? 'person' : 'cargo', n = any([1, 2, 2, 3, 3]), one = any(CARGO), p = L.slots[i];
-    const g = { slot: i, type, rush: false, no: 9, born: 0, list: [] }; for (let k = 0; k < n; k++) g.list.push({ kind: type === 'cargo' ? one : any(PEOPLE), x: p.x + 90 + k * 30, y: p.y, o: null }); for (const m of g.list) m.o = body(m.kind); queue[i] = g;
+  const TYPES = ['person', 'cargo']; let zone = []; // お客さんの場所（左）と、荷物の場所（右）。full=満席になったか、at=そうなってからの秒数
+  const exists = (type) => cars.some((c) => takes(c) === type), filled = (type) => exists(type) && !open(type).length;
+  function call(i) { // 空いた所へ、次の列が歩いてくる。席より多くは来ない。満席なら、だれも来ない
+    const type = TYPES[i], seats = open(type).reduce((n, c) => n + room(c), 0); queue[i] = null; if (!seats) return; const n = Math.min(seats, any([1, 2, 2, 3, 3])), one = any(CARGO), p = L.zones[i];
+    const g = { slot: i, type, rush: false, no: 9, born: 0, list: [] }; for (let k = 0; k < n; k++) g.list.push({ kind: type === 'cargo' ? one : any(PEOPLE), x: p.cx + (i ? 90 : -90) + k * 30, y: p.y, o: null }); for (const m of g.list) m.o = body(m.kind); queue[i] = g;
   }
-  const home = (g, k) => ({ x: L.slots[g.slot].x + (k - (g.list.length - 1) / 2) * 36, y: L.slots[g.slot].y });
+  const home = (g, k) => ({ x: L.zones[g.slot].cx + (k - (g.list.length - 1) / 2) * 38, y: L.zones[g.slot].y + 7 });
   const settledQ = (g) => g && !g.rush && g !== held && g.list.length > 0 && (g.demo || g.list.every((m, k) => { const p = home(g, k); return Math.hypot(m.x - p.x, m.y - p.y) < 6; }));
   function dismiss() { queue.forEach((g) => g?.list.forEach((m) => world3.remove(m.o))); queue = []; held = null; hops.forEach(land); hops = []; }
-  function toBoard() { clear(); yard = true; calm(); phase = 'board'; t = 0; chain = 0; goodbye(); for (let i = 0; i < 3; i++) call(i); save(); }
+  function toBoard() { clear(); yard = true; calm(); phase = 'board'; t = 0; chain = 0; goodbye(); zone = TYPES.map((type) => ({ type, full: filled(type), at: 9, no: 9, s: 1 })); TYPES.forEach((_, i) => call(i)); save(); }
   function goodbye() { leaving.push(...out.map((p) => ({ o: p.o, t: 0 }))); out = []; }
   function jump(g, c) { // 列の先頭が、車両へ飛ぶ
     const m = g.list.shift(), r = { kind: m.kind, o: m.o, seat: SEATS[c.kind][c.riders.length], from: here }; c.riders.push(r); hops.push({ r, c, t: 0, p: m.o.position.clone(), q: m.o.quaternion.clone(), s: m.o.scale.x, n: chain++ }); gap = 0; boarded++; log[takes(c)]++; sound.voice(m.kind, chain % 3);
@@ -170,6 +174,10 @@ const GAME = (() => {
   }
   function boarding(dt) {
     gap += dt; beg = Math.max(0, beg - dt); demo = null; const show = KIT.idle - TUNING.hintAfter, wishG = queue.find((g) => settledQ(g) && open(g.type).length) ?? queue.find((g) => g?.demo);
+    zone.forEach((z, i) => { // 満席になったら知らせて、まだ空いている方が、すぐにお手本を見せる
+      z.at += dt; z.no += dt; if (!z.full && filled(z.type)) { z.full = true; z.at = 0; z.lead = !packed(); KIT.sound(659, 0.16, 'triangle', 1.01); KIT.sound(988, 0.4, 'triangle', 1.01); sparkle(L.zones[i], '#3ecf8e'); }
+      if (z.lead && z.at > 0.9) { z.lead = false; if (!held) KIT.idle = Math.max(KIT.idle, TUNING.hintAfter); }
+    });
     for (const [i, g] of queue.entries()) {
       if (!g) continue; g.born += dt; g.no += dt;
       if (!g.list.length) { if (held === g) held = null; g.wait = (g.wait ?? 0) + dt; if (g.wait > 0.3) { queue[i] = null; call(i); KIT.sound(660, 0.08, 'sine', 1.3); } continue; }
@@ -188,17 +196,18 @@ const GAME = (() => {
     for (const l of leaving) { l.t += dt; l.o.scale.setScalar(Math.max(0.001, 1 - l.t / 0.35)); if (l.t > 0.35) world3.remove(l.o); } leaving = leaving.filter((l) => l.t <= 0.35);
   }
   /* --- 着いたら、乗ったまま喜ぶ。降りるのは「乗せる」を押したときだけで、この駅で乗ったばかりの人は降りない --- */
-  function arrive() { log.roads.push([(here - 1) % 3, way()]); picked = false; scene = last() ? 'play' : 'end'; phase = 'gate'; t = 0; tooted = 0; save(); KIT.sound(523, 0.7, 'sine', 1.01); cars.flatMap((c) => c.riders).slice(0, 1).forEach((r) => sound.voice(r.kind)); }
+  function arrive() { log.roads.push([(here - 1) % 3, way()]); picked = false; scene = last() ? 'play' : 'end'; phase = 'gate'; t = 0; tooted = 0; save(); KIT.sound(523, 0.7, 'sine', 1.01); cars.flatMap((c) => c.riders).slice(0, 1).forEach((r) => sound.voice(r.kind)); if (last()) { shot1 = false; guests = cars.flatMap((c) => c.riders.map((r) => r.kind)); getOff(); } } // 3つ目の駅は終点。みんな降りて、写真をとってから、空の列車で車庫へ
+  let guests = []; // きょう最後まで乗っていた人と荷物
   // 1人ずつ手前のホームへ飛び降り、並んで手を振る
   const arrived = () => cars.some((c) => c.riders.some((r) => r.from !== here));
-  function getOff() { phase = 'alight'; t = 0; gap = 0; chain = 0; waitOut = cars.flatMap((c) => c.riders.map((r, i) => ({ r, c, i }))).filter((q) => q.r.from !== here); boardedNow = waitOut.length; }
+  function getOff() { phase = 'alight'; t = 0; gap = 0; chain = 0; waitOut = cars.flatMap((c) => c.riders.map((r, i) => ({ r, c, i }))).filter((q) => last() || q.r.from !== here); boardedNow = waitOut.length; }
   function alight(dt) {
     gap += dt; const step = Math.min(0.17, 4 / Math.max(1, boardedNow));
     if (t > 0.5 && waitOut.length && gap > step) {
       gap = 0; const { r, c, i } = waitOut.shift(); c.squash = 0.1; world3.attach(r.o); r.o.m.geometry = rider(r.kind).stand; r.o.m.position.y = 0; const sx = c.obj.position.x + [-0.32, 0, 0.32][i % 3] + (Math.random() - 0.5) * 0.08;
-      out.push({ o: r.o, kind: r.kind, t: 0, p: r.o.position.clone(), q: V3(sx, 0.11, (i < 3 ? 0.98 : 1.5) + (Math.random() - 0.5) * 0.16), s: r.o.scale.x, r: Math.random() * 6, down: false }); sound.voice(r.kind, chain % 3); if (!waitOut.length) cars.forEach((k) => { k.riders = k.riders.filter((q) => q.from === here); k.riders.forEach((q, j) => { q.seat = SEATS[k.kind][j]; q.o.position.set(...q.seat); }); });
+      out.push({ o: r.o, kind: r.kind, t: 0, p: r.o.position.clone(), q: V3(sx, 0.11, (i < 3 ? 0.98 : 1.5) + (Math.random() - 0.5) * 0.16), s: r.o.scale.x, r: Math.random() * 6, down: false }); sound.voice(r.kind, chain % 3); if (!waitOut.length) cars.forEach((k) => { k.riders = k.riders.filter((q) => !last() && q.from === here); k.riders.forEach((q, j) => { q.seat = SEATS[k.kind][j]; q.o.position.set(...q.seat); }); });
     }
-    if (!waitOut.length && out.every((p) => p.down) && t > 0.6 + (out.length ? 0.9 : 0)) toBoard();
+    if (!waitOut.length && out.every((p) => p.down) && t > 0.6 + (out.length ? 0.9 : 0)) { if (!last()) toBoard(); else if (!shot1) { if (steady() || t > 12) { shot1 = true; shoot = true; flash = 0; tooted = 0; shotAt = t; sound.shutter(); } } else if (t > shotAt + 1.5) { phase = 'gate'; t = 0; save(); } }
   }
   let boardedNow = 1, cheered = false, legs = 0; // legs=走った区間の数
   function stroll(dt) { for (const p of out) { p.t += dt; if (!p.down && p.t >= TUNING.hopTime) { p.down = true; sparkle(project(p.o.position), '#ffd166'); sound.plop(chain++); } } }
@@ -218,10 +227,10 @@ const GAME = (() => {
   function save() {
     kept = clock; if (phase === 'title') return; // スタート画面の見本の列車は、覚えない
     const shut = phase === 'over' || phase === 'quiz' || (phase === 'party' && t > TUNING.party), done = plan.filter((j) => !j.done && j.wait > 0); // done=片づけたばかりで、まだ数えていない出来事
-    const mode = shut ? 'over' : phase === 'right' ? 'new' : ['leave', 'park', 'parked', 'dark', 'party'].includes(phase) ? 'shed' : moving() ? 'ride' : atGate() ? 'gate' : phase === 'board' || phase === 'alight' ? 'board' : yard ? 'yard' : 'loco';
+    const mode = shut ? 'over' : phase === 'right' ? 'new' : ['leave', 'park', 'parked', 'dark', 'party'].includes(phase) ? 'shed' : moving() ? 'ride' : atGate() ? 'gate' : phase === 'alight' && last() ? 'gate' : phase === 'board' || phase === 'alight' ? 'board' : yard ? 'yard' : 'loco';
     const d = mode === 'new' ? { mode } : mode === 'over' ? { mode, closed: closed || Date.now() } : {
       mode, here, way: way(), end: scene === 'end', pos, start, cheered, legs, design, log: { ...log, jams: [...log.jams, ...done.map((j) => j.who ?? j.kind)] },
-      cars: cars.map((c) => [c.kind, c.color, c.riders.filter((q) => phase !== 'alight' || q.from === here).map((q) => [q.kind, q.from])]), plan: plan.filter((j) => !j.done && !(j.wait > 0)).map((j) => [j.kind, j.u]),
+      cars: cars.map((c) => [c.kind, c.color, c.riders.filter((q) => phase !== 'alight' || (!last() && q.from === here)).map((q) => [q.kind, q.from])]), plan: plan.filter((j) => !j.done && !(j.wait > 0)).map((j) => [j.kind, j.u]),
     };
     try { localStorage.setItem(KEY, JSON.stringify(d)); } catch { /* 覚えられない端末では、最初から */ }
   }
@@ -237,8 +246,8 @@ const GAME = (() => {
   }
   const ride = (o, c, [kind, at]) => { const q = { kind, seat: SEATS[c.kind][c.riders.length], from: at, o }; c.riders.push(q); land({ r: q, c }); }; // もう乗っている人として座らせる
   function restore(d) { // 幕が閉じている間に、覚えた場面を作り直す
-    clear(); here = d.here; log = { roads: d.log.roads, jams: d.log.jams, person: d.log.person, cargo: d.log.cargo }; legs = d.legs; setRail(here, d.way); tone = Math.min(DAY, here); d.design.forEach(addPart);
-    if (d.mode !== 'loco') d.cars.forEach(([kind, color, on]) => { addCar(kind, color); const c = cars[cars.length - 1]; on.forEach((q) => ride(body(q[0]), c, q)); });
+    clear(); here = d.here; guests = []; album = null; log = { roads: d.log.roads, jams: d.log.jams, person: d.log.person, cargo: d.log.cargo }; legs = d.legs; setRail(here, d.way); tone = Math.min(DAY, here); d.design.forEach(addPart);
+    if (d.mode !== 'loco') d.cars.forEach(([kind, color, on]) => { addCar(kind, color); const c = cars[cars.length - 1]; if (!last()) on.forEach((q) => ride(body(q[0]), c, q)); });
     yard = d.mode !== 'loco'; pos = joint() + 1 + cars.length; goal = railLength() + HALT; boarded = 0;
     if (d.mode === 'loco' || d.mode === 'yard') offer(); else if (d.mode === 'board') toBoard(); else if (d.mode === 'shed') enterShed();
     else if (d.mode === 'gate') { toGate(); pos = HALT; if (d.end && !last()) scene = 'end'; }
@@ -282,18 +291,19 @@ const GAME = (() => {
   const nightSign = { badge: shedBadge(), big: 1.5 }; // 夜の行き先は、車庫だけ
   const signOf = (r) => world.signs[here % 3][r], signSpot = (r) => { const q = signOf(r); return project(V3(Math.floor(here / 3) * LEG * 3 + q.x, q.m.position.y + 2, q.z)); };
 
-  /* --- 車庫に帰る: 出る → 車庫に入れる → 写真をとる → 明かりを消す → きょうのれっしゃ --- */
+  /* --- 車庫に帰る: 終点で全員降りて写真をとる → 空の列車で出る → 車庫に入れる → 明かりを消す → きょうのれっしゃ --- */
   function leave() { clear(); sweep(); picked = false; phase = 'leave'; t = 0; v = 0; press.clear(); toot(); }
   function enterShed() {
-    if (!shed) { shed = makeShed(); world3.add(shed); } shed.position.set(here * LEG, SY, 0); shed.visible = true; inShed = true; lamp = 1; sound.hornOff(); hornAt = -9; puffs.length = 0; pos = -9; goal = 0; v = 1.4; throttle = 0; lastPress = 9; press.clear(); phase = 'park'; t = 0; veilTo = 0; view(0, true);
+    out.forEach((p) => world3.remove(p.o)); out = [];
+    if (!shed) { shed = makeDepot(); world3.add(shed); } shed.position.set(here * LEG, SY, 0); shed.visible = true; inShed = true; camera.far = 170; camera.updateProjectionMatrix(); lamp = 1; sound.hornOff(); hornAt = -9; puffs.length = 0; pos = -9; goal = 0; v = 1.4; throttle = 0; lastPress = 9; press.clear(); phase = 'park'; t = 0; veilTo = 0; view(0, true);
   }
   function park(dt) { // 車庫の中は、ゆっくり。最後はひとりでに止まる
     const held = new Set(press.values()), left = goal - pos, old = pos; lastPress = held.has('アクセル') ? 0 : lastPress + dt; throttle = Math.max(0, Math.min(1, 1 - (lastPress - 0.25) / 0.35));
     const want = Math.min(throttle * 3.2, Math.sqrt(2.4 * Math.max(0, left)) + 0.06); v += Math.max(-1.6 * dt, Math.min(2.2 * dt, want - v)); if (left < 3) v = Math.max(v, Math.min(0.9, want || 0.9, Math.sqrt(2.4 * left) + 0.06)); v = Math.min(v, Math.sqrt(2.4 * Math.max(0, left)) + 0.06); pos = Math.min(goal, pos + v * dt);
     if (Math.floor(pos / 0.5) !== Math.floor(old / 0.5)) { sound.chuff(Math.max(0.2, throttle * 0.6), chuffN++ % 4 === 0, false); puff(0.6); } if (Math.floor(pos / 1.5) !== Math.floor(old / 1.5)) sound.joint(true, v);
-    if (goal - pos < 0.01) { pos = goal; v = throttle = 0; press.clear(); phase = 'parked'; t = 0; tooted = 0; shock = 0; shot1 = false; sound.steam(); KIT.sound(523, 0.5, 'triangle', 1.01); cars.flatMap((c) => c.riders).slice(0, 2).forEach((q, i) => sound.voice(q.kind, i)); }
+    if (goal - pos < 0.01) { pos = goal; v = throttle = 0; press.clear(); phase = 'parked'; t = 0; tooted = 0; shock = 0; shot1 = !!album; sound.steam(); KIT.sound(523, 0.5, 'triangle', 1.01); cars.flatMap((c) => c.riders).slice(0, 2).forEach((q, i) => sound.voice(q.kind, i)); }
   }
-  let shot1 = false;
+  let shot1 = false, shotAt = 0;
   /* --- 終わり方: 明かりが消える → 花火と風船で大きくおいわい → ゆっくり暗くなって、おしまい。もう一度遊ぶには、足し算を1問解く --- */
   function goodnight() { phase = 'dark'; t = 0; press.clear(); KIT.sound(300, 0.12, 'square', 0.7); }
   const HUES = ['#ff5a5f', '#ffb400', '#ffe14d', '#3ecf8e', '#4db5ff', '#b388ff', '#ff8fc7'], rnd = (a, b) => a + Math.random() * (b - a);
@@ -320,33 +330,42 @@ const GAME = (() => {
     for (const b of show.balloons) { b.y -= b.v * dt; if (b.y < -0.25 && t < end - 2) b.y = 1.2; } for (const q of show.bits) q.t += dt; show.bits = show.bits.filter((q) => q.t < 0.75);
     if (t > 1 && t < end && show.paper.length < 170) for (let i = 0; i < 3; i++) show.paper.push({ x: rnd(0, W), y: -12, v: rnd(70, 130), p: rnd(0, 6), c: any(HUES), w: rnd(7, 12) });
     for (const q of show.paper) { q.y += q.v * dt; q.x += Math.sin(clock * 2 + q.p) * 30 * dt; } show.paper = show.paper.filter((q) => q.y < H + 20);
-    if (t < end) { if (tooted > 0.85) tooted = 0; if (Math.floor(t / 3) !== Math.floor((t - dt) / 3)) { sound.cheer(); cars.flatMap((c) => c.riders).slice(0, 3).forEach((q, i) => sound.voice(q.kind, i)); } }
+    if (t < end) { if (tooted > 0.85) tooted = 0; if (Math.floor(t / 3) !== Math.floor((t - dt) / 3)) { sound.cheer(); guests.slice(0, 3).forEach((q, i) => sound.voice(q, i)); } }
     if (t >= end && t - dt < end) sound.farewell();
     if (t >= end + TUNING.fade) finish();
   }
   let closed = 0, opened = false; // 終わった時刻 / スタート画面を出したか。画面の向きが変わっても、始めからにならない
-  /* --- もう一度の逃げ道: おしまいの少しあと、すみに小さく「もう いっかい」。一桁の足し算に正解すると、機関車の組み立てから始まる。まちがえても罰はなく、数えられる丸が出る。放っておくと、おしまいに戻る --- */
+  /* --- もう一度の逃げ道: おしまいの少しあと、すみに小さく「もう いっかい」。一桁の足し算に正解すると、機関車の組み立てから始まる。時間切れはない。答えは消して直せる。まちがえると、数えられる丸が出る。3回まちがえたら、おしまいの画面に戻る --- */
   let quiz = null, asked = '';
   const offerOn = () => phase === 'over' && t > TUNING.again && !veilTo;
   const againBox = () => ({ id: 'もう いっかい', x: KIT.w - 176, y: KIT.h - 130, w: 170, h: 126 });
   function ask() {
-    let a, b; do { a = 2 + Math.floor(Math.random() * 8); b = 2 + Math.floor(Math.random() * 8); } while (a + b < TUNING.sumMin || a + b > TUNING.sumMax || `${a}+${b}` === asked); asked = `${a}+${b}`; // 続けて同じ問題は出さない
-    quiz = { a, b, got: '', wrong: 0, idle: 0, judge: 0, shake: 9, hit: null, hitT: 9 }; phase = 'quiz'; t = 0; KIT.sound(523, 0.2, 'triangle', 1.2);
+    let a, b; do { a = 2 + Math.floor(Math.random() * 8); b = 2 + Math.floor(Math.random() * 8); } while (a + b < TUNING.sumMin || a + b > TUNING.sumMax || a + b === 10 || /* 小さい画面では「0」のボタンを置けない */ `${a}+${b}` === asked); asked = `${a}+${b}`; // 続けて同じ問題は出さない
+    quiz = { a, b, got: '', wrong: 0, judge: 0, bye: 0, shake: 9, hit: null, hitT: 9 }; phase = 'quiz'; t = 0; KIT.sound(523, 0.2, 'triangle', 1.2);
   }
-  const keys = () => { const w = Math.min(150, KIT.w / 5), h = Math.max(126, Math.min(140, KIT.h * 0.34)), x0 = (KIT.w - w * 5) / 2, y0 = KIT.h - h * 2; return [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n, i) => ({ id: String(n), x: x0 + (i % 5) * w, y: y0 + Math.floor(i / 5) * h, w, h })); };
-  function press1(n, x, y) { // 数字を押す。答えの数だけ入ったら、ひとりでに答え合わせ
-    const q = quiz; q.idle = 0; if (q.judge > 0) return; q.hit = n; q.hitT = 0; KIT.react(x, y, '#ffe08a', 6); KIT.sound(392 + Number(n) * 30, 0.14, 'triangle', 1.02); q.got += n; if (q.got.length >= String(q.a + q.b).length) q.judge = 0.5;
+  const typed = () => quiz.got.length >= String(quiz.a + quiz.b).length;
+  const keys = () => { // 数字と「けす」。数字がそろったら、「けす」と「こたえあわせ」の2つだけになる
+    const W = KIT.w, h = Math.max(126, Math.min(140, KIT.h * 0.34)), y0 = KIT.h - h * 2; if (quiz.judge > 0 || quiz.bye > 0) return [];
+    if (typed()) { const w = Math.min(300, W / 2 - 24); return ['けす', 'こたえあわせ'].map((id, i) => ({ id, x: W / 2 + (i ? 12 : -12 - w), y: y0 + h * 0.3, w, h: h * 1.25 })); }
+    const wide = W >= 756, n = wide ? 6 : 5, w = Math.min(150, W / n), x0 = (W - w * n) / 2, at = (i) => ({ x: x0 + (i % 5) * w, y: y0 + Math.floor(i / 5) * h, w, h }), list = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((d, i) => ({ id: String(d), ...at(i) }));
+    return wide ? [...list, { id: '0', ...at(9) }, { id: 'けす', x: x0 + w * 5, y: y0, w, h: h * 2 }] : [...list, { id: 'けす', ...at(9) }];
+  };
+  function press1(n, x, y) {
+    const q = quiz; if (q.judge > 0 || q.bye > 0) return; q.hit = n; q.hitT = 0; KIT.react(x, y, '#ffe08a', 6);
+    if (n === 'けす') { KIT.sound(q.got ? 330 : 220, 0.12, 'triangle', 0.8); q.got = q.got.slice(0, -1); return; } // 1文字ずつ消える
+    if (n === 'こたえあわせ') { q.judge = 0.45; KIT.sound(523, 0.2, 'triangle', 1.2); return; }
+    KIT.sound(392 + Number(n) * 30, 0.14, 'triangle', 1.02); q.got += n;
   }
   function think(dt) {
-    const q = quiz; q.idle += dt; q.shake += dt; q.hitT += dt;
+    const q = quiz; q.shake += dt; q.hitT += dt;
     if (q.judge > 0 && (q.judge -= dt) <= 0) {
       if (Number(q.got) === q.a + q.b) { phase = 'right'; t = 0; [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => KIT.sound(f, 0.3, 'triangle', 1), i * 110)); sound.cheer(); }
-      else { q.got = ''; q.wrong++; q.shake = 0; KIT.sound(262, 0.25, 'sine', 0.94); }
+      else { q.wrong++; q.shake = 0; KIT.sound(262, 0.25, 'sine', 0.94); if (q.wrong >= TUNING.tries) q.bye = 2.2; else q.got = ''; }
     }
-    if (q.idle > TUNING.giveUp) { phase = 'over'; t = 0; quiz = null; } // 考えるのをやめたら、おしまいに戻る
+    if (q.bye > 0 && (q.bye -= dt) <= 0) { phase = 'over'; t = 0; quiz = null; } // 3回まちがえたら、月の画面へ
   }
   function restart() { // もう一度。車庫から出て、機関車の組み立てから
-    quiz = null; closed = 0; inShed = false; if (shed) shed.visible = false; lamp = 1; album = null; shot1 = false; picked = false; KIT.over = KIT.wake = false; KIT.log.replays++; scene = 'play'; press.clear(); life.clear(); boarded = 0; begin(); view(0, true); veilTo = 0;
+    quiz = null; closed = 0; inShed = false; if (shed) shed.visible = false; camera.far = 90; lamp = 1; album = null; shot1 = false; picked = false; KIT.over = KIT.wake = false; KIT.log.replays++; scene = 'play'; press.clear(); life.clear(); boarded = 0; begin(); view(0, true); veilTo = 0;
   }
   function finish() { phase = 'over'; scene = 'end'; t = 0; closed = Date.now(); KIT.over = KIT.wake = true; KIT.log.finished++; sound.hornOff(); show.stars = []; show.paper = []; show.balloons = []; show.bits = []; save(); }
   const gloom = () => (['over', 'quiz', 'right'].includes(phase) ? 1 : phase === 'party' ? ease(Math.max(0, Math.min(1, (t - TUNING.party) / TUNING.fade))) : 0); // 画面全体の暗さ
@@ -357,6 +376,7 @@ const GAME = (() => {
     else if (phase === 'dark') { lamp = Math.max(0, 1 - t / 0.9); if (t > 1.5) party(); }
     else if (phase === 'party') { revel(dt); lamp = 0.28 + show.glow * 0.5; }
   }
+  const canDim = () => album && t > 1.2; // 車庫に入った列車を、少し眺めてから
   const bulb = () => box('明かり', { x: Math.min(L.xr - L.S / 2, KIT.w / 2 + L.S * 1.2), y: L.yb });
   // 写真と、きょう通った道・助けた物のシール。3Dの絵を写し取って使う
   const mini = new THREE.Scene(); mini.background = new THREE.Color('#fff6df'); mini.add(new THREE.HemisphereLight('#ffffff', '#cdbf9f', 2.4)); const miniSun = new THREE.DirectionalLight('#fff3d8', 1.8); miniSun.position.set(2, 4, 5); mini.add(miniSun); const miniCam = new THREE.PerspectiveCamera(24, 1, 0.1, 60);
@@ -366,7 +386,7 @@ const GAME = (() => {
     c.width = c.height = Math.floor(px * k); c.getContext('2d').drawImage(gl.domElement, 0, gl.domElement.height - c.height, c.width, c.height, 0, 0, c.width, c.height); return c;
   }
   function takePhoto() {
-    const src = gl.domElement, k = src.width / KIT.w, ps = span(pos - cars.length - 0.6, pos + 0.75, 1.75).map(project), xs = ps.map((p) => p.x), ys = ps.map((p) => p.y), f = frame(), want = f.pw / f.ph; let x0 = Math.min(...xs) - 12, x1 = Math.max(...xs) + 12, y0 = Math.min(...ys) - 14, y1 = Math.max(...ys) + 22, w = x1 - x0, h = y1 - y0;
+    const src = gl.domElement, k = src.width / KIT.w, near0 = span(pos - cars.length - 0.6, pos + 0.75, 1.75), ps = (inShed ? near0 : [...near0, ...near0.map((p) => p.clone().setY(0).add(V3(0, 0, 1.8)))]).map(project), xs = ps.map((p) => p.x), ys = ps.map((p) => p.y), f = frame(), want = f.pw / f.ph; let x0 = Math.min(...xs) - 12, x1 = Math.max(...xs) + 12, y0 = Math.min(...ys) - 14, y1 = Math.max(...ys) + 22, w = x1 - x0, h = y1 - y0;
     if (w / h > want) { const d = w / want - h; y0 -= d * 0.6; h += d; } else { const d = h * want - w; x0 -= d / 2; w += d; } w = Math.min(w, KIT.w); h = Math.min(h, KIT.h); x0 = Math.max(0, Math.min(KIT.w - w, x0)); y0 = Math.max(0, Math.min(KIT.h - h, y0));
     const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(src, x0 * k, y0 * k, w * k, h * k, 0, 0, c.width, c.height);
     const seen = [...new Map(log.roads.map((q) => [q.join(), q])).values()].map(([a, b]) => sticker(world.signs[a][b].badge.geometry)), met = [...new Set(log.jams)].filter((q) => q !== 'くじら').slice(0, 5).map((q) => sticker(PEOPLE.includes(q) ? rider(q).stand : jamShape(q)));
@@ -380,14 +400,15 @@ const GAME = (() => {
   const controls = () => ['ブレーキ', '汽笛', 'アクセル', '駅へ戻る'].map((id, i) => box(id, pedals()[i]));
   const ends = () => (last() ? [] : scene === 'end' ? ['つなぎ直す', '乗せる'] : ['乗せる']).map((id, i, a) => box(id, { x: KIT.w / 2 + (i - (a.length - 1) / 2) * L.S * 1.2, y: L.yb }));
   const goalPoint = () => phase === 'board' ? board4() : railAt(joint()).add(yard ? V3(0, 0.4, 0) : V3(1, 0.55, 0));
-  const board4 = () => { const g = held ?? queue.find((q) => q?.demo) ?? queue.find((q) => settledQ(q) && open(q.type).length), c = (g && open(g.type)[0]) ?? cars[0]; return V3(0, 0.6, 0).add(c.obj.position); }; // 次に乗せる車両
+  const board4 = () => { const g = held ?? queue.find((q) => q?.demo) ?? waiters().find((q) => settledQ(q) && open(q.type).length), c = (g && open(g.type)[0]) ?? cars[0]; return V3(0, 0.6, 0).add(c.obj.position); }; // 次に乗せる車両
   const aim = () => { const p = project(goalPoint()), h = L.S / 2; return { x: Math.max(L.l + h, Math.min(L.xr - L.S, p.x)), y: Math.max(h, Math.min(L.low - h, p.y)) }; }; // 運ぶ先。画面からはみ出さない
   const settled = (c) => c && Math.hypot(c.x - L.slots[c.slot].x, c.y - L.slots[c.slot].y) < 2;
+  const waiters = () => queue.filter(Boolean), zoneBox = (i) => box(['お客さん', '荷物'][i], L.zones[i], L.zones[i].w, L.zones[i].h);
   function targets() {
-    if (phase === 'park') return controls().filter((c) => c.id === '汽笛' || c.id === 'アクセル'); if (phase === 'parked') return album ? [bulb()] : []; if (phase === 'title') return veilTo ? [] : [startBox()]; if (phase === 'over') return offerOn() ? [againBox()] : []; if (phase === 'quiz') return keys(); if (['leave', 'dark', 'party', 'right'].includes(phase)) return [];
+    if (phase === 'park') return controls().filter((c) => c.id === '汽笛' || c.id === 'アクセル'); if (phase === 'parked') return canDim() ? [bulb()] : []; if (phase === 'title') return veilTo ? [] : [startBox()]; if (phase === 'over') return offerOn() ? [againBox()] : []; if (phase === 'quiz') return keys(); if (['leave', 'dark', 'party', 'right'].includes(phase)) return [];
     if (atGate()) return picked ? [] : [...ends(), ...roads()];
     if (phase === 'ride') { const j = waiting(); return j ? [...controls().filter((c) => c.id === '汽笛' || c.id === '駅へ戻る'), box(j.kind, jamSpot(j))] : controls(); }
-    if (phase === 'board') return held || !steady() || !queue.every(settledQ) ? [] : [...queue.map((g, i) => box('待つ列' + (i + 1), L.slots[i])), box('乗せる場所', aim()), box('つなぐ', L.undo), box('道を選ぶ', L.go)];
+    if (phase === 'board') return held || !steady() || !waiters().every(settledQ) ? [] : [...waiters().map((g) => zoneBox(g.slot)), ...(waiters().length ? [box('乗せる場所', aim())] : []), box('つなぐ', L.undo), box('道を選ぶ', L.go)];
     if ((phase !== 'ready' && phase !== 'build' && phase !== 'built') || grab || !steady() || !tray.every(settled)) return [];
     const list = !tray.length ? [] : [...tray.map((c, i) => box((phase === 'build' ? '部品' : '車両') + (i + 1), c)), box('つなぐ場所', aim())];
     if (canUndo()) list.push(box('取り外す', L.undo));
@@ -410,7 +431,7 @@ const GAME = (() => {
   }
   function puff(big) { X.set(0.33, 1.32, 0).applyMatrix4(loco.matrixWorld); if (inTunnel(X.x)) return; puffs.push({ p: X.clone(), t: 0, big, w: Math.random() - 0.5 }); if (puffs.length > PUFFS) puffs.shift(); }
   function toot() { tooted = 0; hornAt = clock; sound.hornOn(); const j = phase === 'ride' && plan.find((q) => !q.done); if (j && byHorn(j) && j.stop - pos < 6) help(j); else if (way() && phase === 'ride' && Math.abs(near(WHALE.x, xAt(pos)) - xAt(pos)) < 14 && world.callWhale()) sound.splash(); } // 近くにいれば、汽笛に応える
-  function depart() { clear(); start = pos; goal = railLength() + HALT; cheered = false; tray.forEach(drop); tray = []; picked = false; plot(); phase = 'ride'; t = 0; v = 0; throttle = 0; lastPress = 9; press.clear(); setGhost(null); life.soon(2 + Math.random() * 3); toot(); save(); }
+  function depart() { clear(); start = pos; goal = railLength() + HALT; cheered = false; tray.forEach(drop); tray = []; picked = false; plot(); phase = 'ride'; brake = false; t = 0; v = 0; throttle = 0; lastPress = 9; press.clear(); setGhost(null); life.soon(2 + Math.random() * 3); toot(); save(); }
 
   /* --- 道中の出来事。列車は手前で自然に止まり、どれも触れば必ず通れる。時間制限や失敗はない --- */
   const PLACES = [[[14, 45], [17, 54]], [[14.5, 54], [15, 50]], [[14, 52], [54]]], HORNS = ['うし', 'ひつじ', 'にわとり', 'くじら']; // 起きる場所（駅から見た位置）。[駅][道]
@@ -440,7 +461,7 @@ const GAME = (() => {
   let jamSign = null;
   const byHorn = (j) => HORNS.includes(j.kind);
   const jamSpot = (j) => { const p = project(V3(0, j.kind === 'くじら' ? 0.6 : 0.5, j.kind === 'くじら' ? WHALE.z - j.p.z : j.kind === '迷子' ? 1 : 0).add(j.p)), h = L.S / 2; return { x: Math.max(L.l + L.S + h + 6, Math.min(L.xr, p.x)), y: Math.max(h + 2, Math.min(L.low - h - 2, p.y)) }; }; // 触れる範囲。ボタンと重ならない
-  function meet(j) { j.met = true; v = throttle = 0; sound.squeal(2.5); sound.steam(); if (j.kind === '迷子') sound.voice(j.list[0].who, 2); else if (byHorn(j) && j.kind !== 'くじら') sound.voice(j.kind); }
+  function meet(j) { j.met = brake = true; v = throttle = 0; sound.squeal(2.5); sound.steam(); if (j.kind === '迷子') sound.voice(j.list[0].who, 2); else if (byHorn(j) && j.kind !== 'くじら') sound.voice(j.kind); }
   // 触るか、汽笛を鳴らすたびに、1つ片づく
   function help(j) {
     if (j.done || j.wait > 0) return; const left = j.list.filter((q) => q.t < 0), q = left[left.length - 1], at = (o) => project(o.position); j.bump = 0; if (navigator.vibrate) navigator.vibrate(18);
@@ -473,7 +494,8 @@ const GAME = (() => {
   }
 
   /* --- 運転。アクセルは押している間だけ効き、坂では重さで引かれる --- */
-  const slopeAt = (s) => (rise(xAt(s + 0.3)) - rise(xAt(s - 0.3))) / 0.6;
+  const slopeAt = (s) => (rise(xAt(s + 0.3), way()) - rise(xAt(s - 0.3), way())) / 0.6; // いま走っている道の傾き
+  let brake = false; // 出来事で止まったあと。アクセルを押すまで、動き出さない
   const gauge = (k, s) => Math.floor((s - k) / 1.5);
   function drive(dt) {
     const held = new Set(press.values()), left = goal - pos, old = pos; lastPress = held.has('アクセル') ? 0 : lastPress + dt;
@@ -481,10 +503,11 @@ const GAME = (() => {
     if (phase === 'ride' && left < 7) { phase = 'stop'; t = 0; press.clear(); toot(); }
     if (phase === 'stop') { const top = Math.sqrt(2 * 1.3 * Math.max(0, left)) + 0.1; v += Math.max(-4 * dt, Math.min(2 * dt, Math.min(Math.max(v, 1.1), top) - v)); } // 駅には必ず着く
     else {
-      let pull = 0; for (let i = 0; i <= cars.length; i++) pull += slopeAt(pos - i); pull = (TUNING.gravity * pull) / (cars.length + 1); // 列車全体の重さで決まる
+      let pull = 0; for (let i = 0; i <= cars.length; i++) pull += slopeAt(pos - i); pull /= cars.length + 1; // 列車全体の重さで決まる
+      const nose = Math.abs(slopeAt(pos)); if (held.has('アクセル')) brake = false; if (!throttle) pull *= ease(Math.min(1, Math.max(0, (Math.abs(pull) / TUNING.level - 0.7) * 2))); pull *= TUNING.gravity; // 平らに見える所では、手を離しても転がらない
       const drag = 0.25 + 0.2 * Math.abs(v) + 0.045 * v * v + (held.has('ブレーキ') ? TUNING.brake : 0);
       const f = throttle * TUNING.power * Math.max(0, 1 - v / 7) - pull;
-      if (Math.abs(v) < 0.03 && Math.abs(f) <= drag) v = 0; else { const go = v || f, b = v + (f - Math.sign(go) * drag) * dt; v = v !== 0 && Math.sign(b) !== Math.sign(v) && Math.abs(f) <= drag ? 0 : b; }
+      if (Math.abs(v) < 0.03 && (Math.abs(f) <= drag || (!throttle && (brake || nose < TUNING.level)))) v = 0; /* 機関車の足元が平らなら、うしろが坂でも止まったまま */ else { const go = v || f, b = v + (f - Math.sign(go) * drag) * dt; v = v !== 0 && Math.sign(b) !== Math.sign(v) && Math.abs(f) <= drag ? 0 : b; }
     }
     const j = plan.find((q) => !q.done); if (phase === 'ride' && j) { const g = j.stop - pos; if (g < 0.02) { if (!j.met) meet(j); v = 0; } else v = Math.min(v, Math.sqrt(6 * g) + 0.05); pos = Math.min(pos + v * dt, j.stop); } else pos += v * dt; jams(dt); // 出来事の手前で、ひとりでに止まる
     if (pos < start) { pos = start; if (v < 0) v = 0; } pos = Math.min(goal, pos);
@@ -563,7 +586,7 @@ const GAME = (() => {
     for (const p of out) { const u = Math.min(1, p.t / TUNING.hopTime); p.o.position.lerpVectors(p.p, p.q, u); p.o.position.y += p.down ? Math.abs(Math.sin(clock * 5 + p.r)) * 0.13 * Math.max(0.35, 1 - (p.t - 0.4) / 5) : Math.sin(u * Math.PI) * 0.6; p.o.scale.setScalar(p.s + (1.02 - p.s) * u); p.o.rotation.set(0, 0.3 + Math.sin(clock * 2 + p.r) * 0.3, p.down ? Math.sin(clock * 6 + p.r) * 0.1 : 0); }
     // 選ぶ物は、カメラの前に浮かべて少し回す
     const choose = phase === 'board' || (phase === 'ready' || phase === 'build' || phase === 'snap' || phase === 'clank' || phase === 'go' || phase === 'off') && scene === 'play' && tray.some(Boolean), w = perPx(DEEP), idle = (phase === 'ready' || phase === 'build') && !grab && KIT.idle > TUNING.hintAfter;
-    panel.visible = choose; if (choose) { float(panel, L.panel.x, L.panel.y, DEEP + 0.4); panel.quaternion.copy(camera.quaternion); panel.scale.setScalar(perPx(DEEP + 0.4)); }
+    stands(dt); panel.visible = choose && phase !== 'board'; if (panel.visible) { float(panel, L.panel.x, L.panel.y, DEEP + 0.4); panel.quaternion.copy(camera.quaternion); panel.scale.setScalar(perPx(DEEP + 0.4)); }
     const dest = choose || phase === 'snap' ? aim() : null, show = KIT.idle - TUNING.hintAfter, pick = Math.floor(show / 2.4) % 3; if (phase !== 'board') demo = null;
     for (const c of tray) {
       if (!c) continue; const held = c === loose;
@@ -577,7 +600,30 @@ const GAME = (() => {
     }
     if (ghost) { const on = !!grab; ghost.visible = phase === 'ready' || phase === 'build'; ghostMat.opacity = (on ? 0.62 : 0.4) + Math.sin(clock * (on ? 9 : 4)) * 0.16; if (ghost.userData.where === 'joint') { seat(ghost, joint()); ghost.position.y += 0.01; } else { ghost.position.copy(loco.position); ghost.quaternion.copy(loco.quaternion); } }
     for (let i = 0; i < PUFFS; i++) { const p = puffs[i]; if (p) { const u = p.t / 1.5; O.position.copy(p.p); O.quaternion.identity(); O.scale.setScalar(p.big * (0.16 + 0.62 * Math.sqrt(u)) * Math.min(1, (1 - u) * 2.2)); } else O.scale.setScalar(0); O.updateMatrix(); smoke.setMatrixAt(i, O.matrix); } smoke.instanceMatrix.needsUpdate = true;
-    badges(dt); gl.render(world3, camera); if (shoot) { shoot = false; takePhoto(); gl.render(world3, camera); }
+    badges(dt); gl.render(world3, camera); if (shoot) { shoot = false; if (!inShed) { hemi.color.set('#fff4e2'); hemi.intensity = 2.5; sun.color.set('#ffe6bd'); sun.intensity = 2; gl.render(world3, camera); } takePhoto(); sky(0); gl.render(world3, camera); } // 外でとる写真は、フラッシュで明るく
+  }
+  /* お客さんの場所と、荷物の場所。2枚の台を絵に描いて、待つ人のうしろに浮かべる */
+  const plat = [0, 1].map(() => { const c = document.createElement('canvas'), map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map, transparent: true, fog: false, depthWrite: false })); m.visible = false; world3.add(m); return { c, map, m, key: '' }; });
+  const MARGIN = 14; // 台の絵の、まわりの余白（光るふちを描く分）
+  function stands(dt) {
+    plat.forEach((p, i) => {
+      const z = zone[i]; p.m.visible = phase === 'board' && !!z && exists(z.type); if (!p.m.visible) return; const q = L.zones[i], list = cars.filter((c) => takes(c) === z.type), all = list.reduce((n, c) => n + SEATS[c.kind].length, 0), on = list.reduce((n, c) => n + c.riders.length, 0), other = zone[1 - i], hot = !z.full && other.full, key = [q.w, q.h, all, on, z.full, hot].join();
+      if (p.key !== key) { p.key = key; paint(p, i, q, on / all, z.full, hot); }
+      const pop = z.full && z.at < 0.5 ? Math.sin((z.at / 0.5) * Math.PI) * 0.07 : 0, shake = z.no < 0.5 ? Math.sin(z.no * 38) * (1 - z.no * 2) * 9 : 0; z.s += ((hot && !held ? 1.015 + Math.sin(clock * 5) * 0.025 : z.full ? 0.95 : 1) - z.s) * Math.min(1, dt * 12);
+      float(p.m, q.x + shake, q.y - 6, DEEP + 0.4); p.m.quaternion.copy(camera.quaternion); const k = perPx(DEEP + 0.4) * (z.s + pop); p.m.scale.set((q.w + MARGIN * 2) * k, (q.h + 12 + MARGIN * 2) * k, 1);
+    });
+  }
+  function paint(p, i, q, rate, done, hot) {
+    const k = 2, w = q.w, h = q.h + 12, c = p.c; if (c.width !== Math.round((w + MARGIN * 2) * k) || c.height !== Math.round((h + MARGIN * 2) * k)) { c.width = Math.round((w + MARGIN * 2) * k); c.height = Math.round((h + MARGIN * 2) * k); p.map.dispose(); }
+    const g = c.getContext('2d'), col = ['#e39a12', '#2e86ab'][i], rr = (x, y, a, b, r, f) => { g.fillStyle = f; g.beginPath(); g.roundRect(x, y, a, b, r); g.fill(); }; g.setTransform(k, 0, 0, k, MARGIN * k, MARGIN * k); g.clearRect(-MARGIN, -MARGIN, w + MARGIN * 2, h + MARGIN * 2);
+    if (hot) { rr(-10, -10, w + 20, h + 20, 30, '#ffffff'); rr(-6, -6, w + 12, h + 12, 27, '#ffd21f'); } // 次はこちら
+    rr(0, 0, w, h, 22, done ? '#b4becbe6' : ['#fff4dcf2', '#dff0f9f2'][i]); g.save(); g.beginPath(); g.roundRect(0, 0, w, h, 22); g.clip();
+    if (!done && i === 0) { g.fillStyle = '#d9cdb6'; g.fillRect(0, h - 30, w, 30); g.fillStyle = '#ffd34d'; g.fillRect(0, h - 30, w, 6); } // 駅のホーム
+    if (!done && i === 1) { g.fillStyle = '#7a5230'; g.fillRect(0, h - 30, w, 30); g.fillStyle = '#c08a50'; g.fillRect(0, h - 30, w, 9); g.fillStyle = '#9a6a3a'; for (let x = 10; x < w; x += 46) g.fillRect(x, h - 21, 16, 21); g.fillStyle = '#c08a50'; g.fillRect(0, h - 7, w, 7); } // 荷物の木の台
+    g.restore(); const bx = 50, bw = w - bx - 16; rr(bx, 9, bw, 13, 6.5, '#0000002e'); if (rate > 0) rr(bx, 9, Math.max(13, bw * rate), 13, 6.5, done ? '#3a9d5d' : col); // 席のうまり具合
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(27, 27, 23, 0, 7); g.fill(); g.fillStyle = done ? '#8492a3' : col; g.beginPath(); g.arc(27, 27, 20, 0, 7); g.fill(); g.save(); g.translate(27, 27); g.scale(21, 21); g.fillStyle = g.strokeStyle = '#fff'; g.lineWidth = 0.12; g.lineJoin = g.lineCap = 'round'; (i ? ICON.box : ICON.board)(g); g.restore();
+    if (done) { const r = Math.min(27, w * 0.13), z = Math.min(30, w * 0.135), y = h * 0.6, x0 = w / 2 - (r * 2 + 10 + z * 4.1) / 2; g.fillStyle = '#3a9d5d'; g.beginPath(); g.arc(x0 + r, y, r, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = r * 0.26; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(x0 + r * 0.55, y + r * 0.05); g.lineTo(x0 + r * 0.9, y + r * 0.42); g.lineTo(x0 + r * 1.5, y - r * 0.4); g.stroke(); g.fillStyle = '#2c4a3a'; g.font = `800 ${z}px ${ROUND}`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('いっぱい', x0 + r * 2 + 10, y + 1); }
+    p.map.needsUpdate = true;
   }
   const mix = (hex, f) => { const n = parseInt(hex.slice(1), 16); return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(c * f)).join(',')})`; };
   function button(p, r, color, down, icon) { // 丸いボタン。押している間は沈む
@@ -595,6 +641,7 @@ const GAME = (() => {
     box: (g) => { g.beginPath(); g.roundRect(-0.4, -0.28, 0.8, 0.66, 0.06); g.fill(); g.save(); g.strokeStyle = '#2e86ab'; g.lineWidth = 0.1; g.beginPath(); g.moveTo(0, -0.28); g.lineTo(0, 0.38); g.stroke(); g.restore(); g.beginPath(); g.moveTo(0, -0.3); g.lineTo(-0.2, -0.5); g.moveTo(0, -0.3); g.lineTo(0.2, -0.5); g.stroke(); },
     play: (g) => tri(g, 0.02, 0.5), fast: (g) => { tri(g, -0.26, 0.36); tri(g, 0.24, 0.36); },
     undo: (g) => { g.lineWidth = 0.15; g.beginPath(); g.arc(0.02, 0.06, 0.34, -2.5, 2.2); g.stroke(); g.beginPath(); g.moveTo(-0.56, -0.02); g.lineTo(-0.42, -0.42); g.lineTo(-0.08, -0.16); g.closePath(); g.fill(); }, // 戻る矢印
+    erase: (g, back) => { g.beginPath(); for (const [x, y] of [[-0.95, 0], [-0.4, -0.55], [0.85, -0.55], [0.85, 0.55], [-0.4, 0.55]]) g.lineTo(x, y); g.closePath(); g.fill(); g.stroke(); g.strokeStyle = back; g.lineWidth = 0.17; g.beginPath(); g.moveTo(0, -0.24); g.lineTo(0.48, 0.24); g.moveTo(0.48, -0.24); g.lineTo(0, 0.24); g.stroke(); }, // 1文字けす
     station: (g) => { g.beginPath(); for (const [x, y] of [[0, -0.52], [0.56, -0.02], [0.38, -0.02], [0.38, 0.44], [0.12, 0.44], [0.12, 0.12], [-0.12, 0.12], [-0.12, 0.44], [-0.38, 0.44], [-0.38, -0.02], [-0.56, -0.02]]) g.lineTo(x, y); g.closePath(); g.fill(); }, // 家
     pause: (g) => { for (const x of [-0.2, 0.2]) { g.beginPath(); g.roundRect(x - 0.11, -0.38, 0.22, 0.76, 0.06); g.fill(); } },
     horn: (g) => { g.beginPath(); g.moveTo(-0.5, -0.12); g.lineTo(-0.28, -0.12); g.lineTo(0.04, -0.36); g.lineTo(0.04, 0.36); g.lineTo(-0.28, 0.12); g.lineTo(-0.5, 0.12); g.closePath(); g.fill(); g.stroke(); for (const r of [0.24, 0.46]) { g.beginPath(); g.arc(0.08, 0, r, -0.7, 0.7); g.stroke(); } },
@@ -618,13 +665,21 @@ const GAME = (() => {
     const b = againBox(), k = Math.min(1, Math.max(0, (t - TUNING.again) / 1.5)); if (k) { const cx = b.x + b.w / 2, cy = b.y + b.h * 0.66; g.globalAlpha = k * 0.85; g.strokeStyle = '#6f82b8'; g.lineWidth = 2; g.beginPath(); g.roundRect(cx - 74, cy - 32, 148, 64, 32); g.stroke(); g.fillStyle = '#a9b8e6'; g.font = `700 19px ${ROUND}`; g.fillText('もう いっかい', cx, cy + 1); g.globalAlpha = 1; }
   }
   function quizScreen() { // 足し算。上に問題、下に数字のボタン
-    const g = KIT.g, W = KIT.w, H = KIT.h, q = quiz, ks = keys(), top = ks[0].y, cy = top * 0.35, z = Math.min(62, top * 0.52), ans = String(q.a + q.b), sh = q.shake < 0.45 ? Math.sin(q.shake * 50) * 9 * (1 - q.shake / 0.45) : 0, bw = z * 0.86; g.fillStyle = '#10182f'; g.fillRect(0, 0, W, H); // 数える丸とまちがえないよう、星は出さない
+    const g = KIT.g, W = KIT.w, H = KIT.h, q = quiz, ks = phase === 'quiz' ? keys() : [], top = H - 2 * Math.max(126, Math.min(140, H * 0.34)), cy = top * 0.35, z = Math.min(62, top * 0.52), ans = String(q.a + q.b), sh = q.shake < 0.45 ? Math.sin(q.shake * 50) * 9 * (1 - q.shake / 0.45) : 0, bw = z * 0.86; g.fillStyle = '#10182f'; g.fillRect(0, 0, W, H); // 数える丸とまちがえないよう、星は出さない
     g.textAlign = 'center'; g.textBaseline = 'middle'; const put = (c, x, col = '#fff8e6', s = z) => { g.font = `800 ${s}px ${ROUND}`; g.fillStyle = col; g.fillText(c, x, cy + 2); }, u = z * 1.35, x0 = W / 2 - u * 2.15; put(String(q.a), x0, '#ffd166'); put('＋', x0 + u, '#fff8e6', z * 0.7); put(String(q.b), x0 + u * 2, '#7fd1ff'); put('＝', x0 + u * 3, '#fff8e6', z * 0.7);
-    for (let i = 0; i < ans.length; i++) { const x = x0 + u * 3.7 + i * (bw + 6) + sh; g.fillStyle = phase === 'right' ? '#3ecf8e' : '#fff8e6'; g.beginPath(); g.roundRect(x, cy - z * 0.52, bw, z * 1.04, 10); g.fill(); if (q.got[i]) { g.font = `800 ${z * 0.82}px ${ROUND}`; g.fillStyle = phase === 'right' ? '#fff' : '#2b3357'; g.fillText(q.got[i], x + bw / 2, cy + 2); } }
+    for (let i = 0; i < ans.length; i++) { const x = x0 + u * 3.7 + i * (bw + 6) + sh; g.fillStyle = phase === 'right' ? '#3ecf8e' : '#fff8e6'; g.beginPath(); g.roundRect(x, cy - z * 0.52, bw, z * 1.04, 10); g.fill(); if (q.got[i]) { g.font = `800 ${z * 0.82}px ${ROUND}`; g.fillStyle = phase === 'right' ? '#fff' : '#2b3357'; g.fillText(q.got[i], x + bw / 2, cy + 2); } else if (phase === 'quiz' && i === q.got.length && Math.sin(clock * 5) > -0.3) { g.fillStyle = '#9fb0e0'; g.fillRect(x + bw * 0.25, cy + z * 0.3, bw * 0.5, 5); } } // 次に入る所に、しるし
     const y2 = top * 0.83; g.font = `700 ${Math.min(18, top * 0.15)}px ${ROUND}`; g.fillStyle = '#c9d4f5';
-    if (q.wrong) { const d = Math.min(18, top * 0.15); [[q.a, x0, '#ffd166'], [q.b, x0 + u * 2, '#7fd1ff']].forEach(([n, x, c]) => { for (let i = 0; i < n; i++) KIT.circle(x + ((i % 5) - 2) * d, y2 - d * 0.45 + Math.floor(i / 5) * d, d * 0.42, c); }); if (phase !== 'right') { g.fillStyle = '#c9d4f5'; g.fillText('おしい！ まるを かぞえてみよう', x0 + u * 2 + d * 3 + 148, y2); } }
-    else if (phase !== 'right') g.fillText('こたえの すうじを おしてね', W / 2, y2);
-    for (const k of ks) { const on = q.hit === k.id && q.hitT < 0.16, cx = k.x + k.w / 2, y = k.y + 6 + (on ? 4 : 0), w = k.w - 12, h = k.h - 16; g.globalAlpha = phase === 'right' ? 0.15 : 1; if (!on) { g.fillStyle = '#c98a1b'; g.beginPath(); g.roundRect(cx - w / 2, y + 6, w, h, 20); g.fill(); } g.fillStyle = '#ffd98a'; g.beginPath(); g.roundRect(cx - w / 2, y, w, h, 20); g.fill(); g.fillStyle = '#4a3413'; g.font = `800 ${h * 0.56}px ${ROUND}`; g.fillText(k.id, cx, y + h * 0.53); g.globalAlpha = 1; }
+    for (let i = 0; i < TUNING.tries; i++) { const x = 26 + i * 24, y = 24; g.globalAlpha = i < TUNING.tries - q.wrong ? 1 : 0.25; KIT.circle(x, y, 9, '#ffe08a'); KIT.circle(x + 4, y - 2.5, 7.6, '#10182f'); g.globalAlpha = 1; } g.fillStyle = '#c9d4f5'; // のこりの回数。まちがえると、月が1つ暗くなる
+    const say = q.bye > 0 ? 'また こんど やってみよう' : q.judge > 0 ? '' : phase === 'quiz' && typed() ? 'これで いいかな？' : q.wrong ? 'おしい！ まるを かぞえてみよう' : 'こたえの すうじを おしてね';
+    if (q.wrong && !(q.bye > 0)) { const d = Math.min(18, top * 0.15); [[q.a, x0, '#ffd166'], [q.b, x0 + u * 2, '#7fd1ff']].forEach(([n, x, c]) => { for (let i = 0; i < n; i++) KIT.circle(x + ((i % 5) - 2) * d, y2 - d * 0.45 + Math.floor(i / 5) * d, d * 0.42, c); }); if (phase !== 'right') { g.fillStyle = '#c9d4f5'; g.fillText(say, x0 + u * 2 + d * 3 + 148, y2); } }
+    else if (phase !== 'right') g.fillText(say, W / 2, y2);
+    for (const k of ks) {
+      const on = q.hit === k.id && q.hitT < 0.16, cx = k.x + k.w / 2, y = k.y + 6 + (on ? 4 : 0), w = k.w - 12, h = k.h - 16, del = k.id === 'けす', ok = k.id === 'こたえあわせ', [face, edge, ink] = del ? ['#c3cee6', '#7f8db3', '#33406b'] : ok ? ['#3ecf8e', '#21895a', '#ffffff'] : ['#ffd98a', '#c98a1b', '#4a3413'], big = del && typed(); g.globalAlpha = del && !q.got ? 0.4 : 1;
+      if (!on) { g.fillStyle = edge; g.beginPath(); g.roundRect(cx - w / 2, y + 6, w, h, 20); g.fill(); } g.fillStyle = face; g.beginPath(); g.roundRect(cx - w / 2, y, w, h, 20); g.fill();
+      if (!del && !ok) { g.fillStyle = ink; g.font = `800 ${h * 0.56}px ${ROUND}`; g.fillText(k.id, cx, y + h * 0.53); }
+      else { const e = Math.min(w * 0.3, 40), cy2 = y + h * 0.4; g.save(); g.translate(cx, cy2); g.scale(e, e); g.fillStyle = g.strokeStyle = ink; g.lineWidth = 0.2; g.lineJoin = g.lineCap = 'round'; if (ok) { g.beginPath(); g.arc(0, 0, 0.62, 0, 7); g.stroke(); } else { ICON.erase(g, face); } g.restore(); g.fillStyle = ink; g.font = `800 ${Math.min(26, w * (ok ? 0.13 : 0.2))}px ${ROUND}`; g.fillText(k.id, cx, cy2 + e + (big || ok ? 20 : 14)); }
+      g.globalAlpha = 1;
+    }
     if (phase === 'right') { const k = ease(Math.min(1, t / 0.5)); g.strokeStyle = '#ff6b6b'; g.lineWidth = 12; g.lineCap = 'round'; g.beginPath(); for (let i = 0; i <= 60 * k; i++) { const a = -Math.PI / 2 + (i / 60) * Math.PI * 4, R = H * (0.06 + 0.1 * i / 60); g.lineTo(W / 2 + Math.cos(a) * R, H * 0.56 + Math.sin(a) * R); } g.stroke(); pops('せいかい！', W / 2, H * 0.85, H * 0.15, 3, (i) => Math.min(1, Math.max(0, (t - 0.3 - i * 0.06) / 0.2))); } // はなまる
   }
   const mess = (i) => { const q = Math.sin(i * 127.1 + 11.7) * 43758.5453; return q - Math.floor(q); };
@@ -658,7 +713,7 @@ const GAME = (() => {
   function ui() {
     const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 }), S = L.S, idle = KIT.idle > TUNING.hintAfter;
     if (phase === 'park') { const held = new Set(press.values()), c = pedals(); button(c[1], S * 0.38, '#e39a12', held.has('汽笛'), ICON.horn); button(c[2], S * (held.has('アクセル') || v > 0.6 ? 0.41 : 0.41 + Math.sin(clock * 7) * 0.03), '#2f6fb0', held.has('アクセル'), ICON.engine); return; }
-    if (phase === 'parked') { if (album) { const c = mid(bulb()); button(c, S * (0.4 + Math.sin(clock * 5) * 0.03), '#4a5a9a', false, ICON.night); } return; }
+    if (phase === 'parked') { if (canDim()) { const c = mid(bulb()); button(c, S * (0.4 + Math.sin(clock * 5) * 0.03), '#4a5a9a', false, ICON.night); } return; }
     if (phase === 'title') { // 題名と、大きな「はじめる」
       const W = KIT.w, H = KIT.h, g = KIT.g, z = Math.min(H * 0.2, W * 0.1); pops('きょうの れっしゃ', W / 2, H * 0.17, z, 4, (i) => { const u = Math.min(1, Math.max(0, (t - 0.1 - i * 0.06) / 0.2)); return u < 1 ? u * 1.2 : 1; }); if (veilTo) return;
       const b = mid(startBox()), k = 1 + Math.sin(clock * 4) * 0.035, w = S * 1.42 * k, h = S * 0.8 * k; const pill = (dy, c, q) => { g.fillStyle = c; g.beginPath(); g.roundRect(b.x - w / 2 + q, b.y - h / 2 + q + dy, w - q * 2, h - q * 2, h / 2); g.fill(); }; pill(7, '#235e38', 0); pill(0, '#fff', 0); pill(0, '#3a9d5d', 6);
@@ -677,6 +732,7 @@ const GAME = (() => {
     }
     if (phase === 'board') {
       const done = packed(); if (held) for (const c of open(held.type)) { const p = spot(c), r = 26 + Math.sin(clock * 8) * 4; KIT.g.globalAlpha = 0.85; KIT.g.strokeStyle = '#fff'; KIT.g.lineWidth = 5; KIT.g.beginPath(); KIT.g.arc(p.x, p.y, r, 0, 7); KIT.g.stroke(); KIT.g.globalAlpha = 1; } // 乗れる車両に輪が出る
+      if (!held && !done && zone.some((z) => z.full)) for (const c of TYPES.flatMap(open).slice(0, 3)) { const p = spot(c), y = p.y - 46 - Math.abs(Math.sin(clock * 5)) * 12, G = KIT.g; G.fillStyle = '#ffd21f'; G.strokeStyle = '#fff'; G.lineWidth = 6; G.lineJoin = 'round'; G.beginPath(); G.moveTo(p.x - 15, y - 16); G.lineTo(p.x + 15, y - 16); G.lineTo(p.x, y + 6); G.closePath(); G.stroke(); G.fill(); } // 片方が満席のとき、まだ乗れる車両を矢印でさす
       button(L.undo, S * (0.32 + (beg > 0 ? Math.abs(Math.sin(clock * 9)) * 0.07 : 0)), '#2e86ab', false, ICON.cars); go(done || aboard() > 0 && idle); return;
     }
     if (moving() || phase === 'alight') return;
@@ -690,7 +746,7 @@ const GAME = (() => {
     layout() { measure(); if (!opened) { opened = true; pos = joint() + 1; view(0, true); kept2 = recall(); if (kept2?.mode === 'over') { closed = kept2.closed; kept2 = null; phase = 'over'; scene = 'end'; t = 0; KIT.over = KIT.wake = true; } else title(); view(0, true); } /* おしまいから1時間以内なら、おしまいのまま */ else for (const c of tray) if (c && c !== loose) Object.assign(c, L.slots[c.slot]); },
     down(x, y, id) {
       if (phase === 'park') { const hit = targets().find((q) => inside(q, x, y)); if (!hit) return false; press.set(id, hit.id); KIT.react(x, y, hit.id === '汽笛' ? '#ffd166' : '#9cc8f0', 8); if (hit.id === '汽笛') toot(); else lastPress = 0; return true; }
-      if (phase === 'parked') { if (!album || !inside(bulb(), x, y)) return false; KIT.react(x, y, '#cfdcff', 14); goodnight(); return true; }
+      if (phase === 'parked') { if (!canDim() || !inside(bulb(), x, y)) return false; KIT.react(x, y, '#cfdcff', 14); goodnight(); return true; }
       if (phase === 'title') { if (veilTo || !inside(startBox(), x, y)) return false; KIT.react(x, y, '#ffe08a', 18); KIT.sound(523, 0.3, 'triangle', 1.5); veilTo = 1; return true; }
       if (phase === 'party') { if (t < TUNING.party + TUNING.fade * 0.6 && popAt(x, y)) return true; if (t < TUNING.party) { if (show.lit >= TUNING.flash) { burst(x, y, false); KIT.feedback++; sound.boom(false); } else { KIT.react(x, y, any(HUES), 10); KIT.sound(any([523, 587, 659, 784]), 0.12, 'triangle', 1.2); } } return true; } // 風船は割れる。ほかの所には、小さな花火。続けてたたいたときは、粒だけ
       if (phase === 'over') { if (offerOn() && inside(againBox(), x, y)) ask(); return true; } if (phase === 'quiz') { const k = keys().find((q) => inside(q, x, y)); if (k) press1(k.id, x, y); return true; }
@@ -716,7 +772,8 @@ const GAME = (() => {
         if (inside(box('', L.undo), x, y)) { KIT.react(x, y, '#9fd0ea', 12); KIT.sound(523, 0.2); toYard(); return true; }
         if (inside(box('', L.go), x, y)) { KIT.react(x, y, '#3a9d5d', 14); KIT.sound(523, 0.2); toGate(); return true; }
         if (held) return false; const far = (g) => Math.min(...g.list.map((m) => Math.hypot(m.x - x, m.y - y))), goal = box('', aim());
-        let g = queue.filter((q) => q?.list.length && !q.rush && inside(box('', L.slots[q.slot]), x, y, 10)).sort((p, q) => far(p) - far(q))[0];
+        let g = queue.filter((q) => q?.list.length && !q.rush && inside(zoneBox(q.slot), x, y, 4)).sort((p, q) => far(p) - far(q))[0];
+        const shut = zone.findIndex((z, i) => z.full && inside(zoneBox(i), x, y)); if (shut >= 0) { zone[shut].no = 0; KIT.sound(300, 0.14, 'sine', 0.85); KIT.react(x, y, '#b9c6d8', 8); KIT.idle = TUNING.hintAfter; return true; } // 満席の所をたたくと、首を振って、空いている方がお手本を見せる
         if (demo && (far(demo.c) < L.S * 0.7 || (!g && inside(goal, x, y)))) g = demo.c; // お手本で動いている列も、その場でつかめる
         if (!g) { if (inside(goal, x, y)) KIT.idle = TUNING.hintAfter; return false; }
         held = g; g.demo = false; g.id = id; g.x = x; g.y = y; g.sx = x; g.sy = y; t = 0; KIT.react(x, y, '#ffe08a', 10); sound.voice(g.list[0].kind); return true;
@@ -748,7 +805,7 @@ const GAME = (() => {
     update, draw, targets,
     hint() {
       const tap = (p) => ({ type: 'tap', x: p.x, y: p.y }); if (phase === 'park') return tap(pedals()[2]); if (phase === 'parked' || phase === 'title') { const q = targets()[0]; return q ? tap({ x: q.x + q.w / 2, y: q.y + q.h / 2 }) : null; } if (['leave', 'dark', 'party', 'over', 'quiz', 'right'].includes(phase)) return null; if (atGate()) { if (!targets().length) return null; const q = roads()[last() ? 0 : (turns + 1) % 2]; return tap({ x: q.x + L.S / 2, y: q.y + L.S / 2 }); }
-      if (phase === 'ride') { const j = waiting(); if (!j) return tap(pedals()[2]); if (j.wait > 0) return null; if (byHorn(j)) return tap(pedals()[1]); const p = jamSpot(j); return j.kind === '木' ? { type: 'drag', from: p, to: { x: p.x - 20, y: p.y + 110 } } : tap(p); } if (phase === 'board') { if (!targets().length) return null; const g = queue.find((q) => open(q.type).length); if (!g || boarded >= 5) return tap(L.go); const d = aim(); return { type: 'drag', from: { ...L.slots[g.slot] }, to: { x: d.x, y: d.y } }; } if (!targets().length) return null; if (phase === 'built' || full() || cars.length >= 2) return tap(L.go);
+      if (phase === 'ride') { const j = waiting(); if (!j) return tap(pedals()[2]); if (j.wait > 0) return null; if (byHorn(j)) return tap(pedals()[1]); const p = jamSpot(j); return j.kind === '木' ? { type: 'drag', from: p, to: { x: p.x - 20, y: p.y + 110 } } : tap(p); } if (phase === 'board') { if (!targets().length) return null; const g = waiters().find((q) => open(q.type).length); if (!g || boarded >= 5) return tap(L.go); const d = aim(); return { type: 'drag', from: { x: L.zones[g.slot].cx, y: L.zones[g.slot].y }, to: { x: d.x, y: d.y } }; } if (!targets().length) return null; if (phase === 'built' || full() || cars.length >= 2) return tap(L.go);
       const d = aim(), c = tray[(step + cars.length) % 3]; return { type: 'drag', from: { x: c.x, y: c.y }, to: { x: d.x, y: d.y } };
     },
     state: () => ({ day: here - dawn, tone, inShed, album: album && { person: album.person, cargo: album.cargo, seen: album.seen.length, met: album.met.length }, jam: waiting()?.kind ?? null, solved, plan: plan.map((j) => j.kind).join(','), way: way(), scene, phase, yard, demo: demo && { x: demo.x, y: demo.y }, step, round: phase === 'title' ? 0 : step + cars.length + boarded, /* スタート画面の見本の列車は、進み具合に数えない */ cars: cars.length, boarded, aboard: cars.reduce((n, c) => n + c.riders.length, 0), out: out.length, speed: v, throttle, here, x: xAt(pos), left: goal - pos, level, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }),

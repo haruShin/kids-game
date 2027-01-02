@@ -19,7 +19,7 @@ IMPORT.f = IMPORT.e.replace('./world-b.js', './world-f.js') + `\nimport { create
 IMPORT.g = IMPORT.f + `\nimport { BAND } from './band.js';`; // 音楽を、録音した楽器の演奏に
 IMPORT.h = IMPORT.g; // 足し算を解くと、もう一度遊べる
 IMPORT.i = IMPORT.h; // おいわいの風船が割れる
-IMPORT.index = IMPORT.i; // 完成版
+IMPORT.index = IMPORT.i.replace('makeShed, ', '') + `\nimport { makeDepot } from './depot.js';`; // 完成版。車庫は、作り込んだ物に替える
 const entry = `import * as THREE from 'three';
 ${IMPORT[id]}
 import { makeLoco, makeCar, makePart, partCenter, COLORS, FREIGHT, LOADED, COACH, STEPS } from './models.js';
