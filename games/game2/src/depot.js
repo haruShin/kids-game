@@ -25,6 +25,10 @@ function moonlit(g, near = 14, far = 70) {
   }
   return new THREE.Mesh(g.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
 }
+function sunlit(g) { // 朝の光。遠いほど、空の色にかすむ
+  const sun = new THREE.Vector3(0.45, 0.8, 0.5).normalize(), haze = new THREE.Color('#cfeaf8'); for (let i = 0; i < g.p.length; i += 3) { const l = 0.62 + 0.52 * Math.max(0, g.n[i] * sun.x + g.n[i + 1] * sun.y + g.n[i + 2] * sun.z), h = 0.6 * smooth(20, 74, -g.p[i + 2]); g.c[i] = lerp(g.c[i] * l, haze.r, h); g.c[i + 1] = lerp(g.c[i + 1] * l, haze.g, h); g.c[i + 2] = lerp(g.c[i + 2] * l, haze.b, h); }
+  return new THREE.Mesh(g.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
+}
 const river = (x) => -25 + Math.sin(x * 0.09) * 3; // 町の手前を流れる川
 function land(x, z) { // 丘の上（車庫）→ 奥へ下る → 川 → 町 → 遠くの山
   const top = -0.12, down = smooth(-5.5, -19, z), up = smooth(-27, -46, z), hill = smooth(-48, -62, z); let y = lerp(top, -4.1, down) + up * 1.5 + hill * (2.2 + Math.sin(x * 0.16) * 1.2 + Math.sin(x * 0.37 + 2) * 0.6);
@@ -32,17 +36,17 @@ function land(x, z) { // 丘の上（車庫）→ 奥へ下る → 川 → 町 �
 }
 const pine = (g, x, z, s, y = land(x, z)) => { g.stand('#7a5238', x, y - 0.1, z, 0.17 * s, 0.6 * s, 0.17 * s); for (const [h, w, t] of [[0.68, 1.15, 0.86], [1.1, 0.9, 0.78], [1.52, 0.62, 0.7]]) g.put('cone', h > 1.2 ? '#4f9c68' : '#3f8a5a', x, y + h * s, z, w * s, t * s, w * s, mess(x, h) * 3); };
 const bushy = (g, x, z, s, y = land(x, z)) => { g.stand('#7a5238', x, y - 0.1, z, 0.16 * s, 0.7 * s, 0.16 * s); g.put('rock', '#5aa35c', x, y + 1.05 * s, z, 1.1 * s, 1 * s, 1.05 * s).put('rock', '#6cb468', x + 0.3 * s, y + 1.35 * s, z + 0.12 * s, 0.75 * s, 0.7 * s, 0.75 * s); };
-function house(g, x, z, k) { // 明かりのついた家。高さや色は、少しずつ違う
-  const y = land(x, z), w = 1.5 + mess(k, 1) * 0.8, h = 1 + Math.floor(mess(k, 2) * 2.4) * 0.72, d = 1.5, lit = '#ffd56a', wall = ['#e9d9bd', '#d9a58c', '#b9c9d6', '#e6c58a', '#cfd6b6'][k % 5], roof = ['#c2563f', '#4f7ca8', '#7a5a8c', '#4c8c70'][k % 4]; g.stand(wall, x, y - 0.4, z, w, h + 0.4, d); g.put('prism', roof, x, y + h + 0.36, z, w + 0.34, 0.74, d + 0.36); if (k % 3 === 0) g.stand('#a8604c', x + w * 0.28, y + h + 0.3, z - 0.1, 0.22, 0.6, 0.22);
-  for (let f = 0; f * 0.72 + 0.7 < h + 0.1; f++) for (const o of [-0.27, 0.27]) if (mess(k * 7 + f, o) > 0.22) g.box(lit, x + o * w, y + 0.52 + f * 0.72, z + d / 2 + 0.01, 0.34, 0.36, 0.04); else g.box('#3a4a6e', x + o * w, y + 0.52 + f * 0.72, z + d / 2 + 0.01, 0.34, 0.36, 0.04);
+function house(g, x, z, k, day) { // 明かりのついた家。高さや色は、少しずつ違う
+  const y = land(x, z), w = 1.5 + mess(k, 1) * 0.8, h = 1 + Math.floor(mess(k, 2) * 2.4) * 0.72, d = 1.5, lit = day ? '#9ccfe8' : '#ffd56a', wall = ['#e9d9bd', '#d9a58c', '#b9c9d6', '#e6c58a', '#cfd6b6'][k % 5], roof = ['#c2563f', '#4f7ca8', '#7a5a8c', '#4c8c70'][k % 4]; g.stand(wall, x, y - 0.4, z, w, h + 0.4, d); g.put('prism', roof, x, y + h + 0.36, z, w + 0.34, 0.74, d + 0.36); if (k % 3 === 0) g.stand('#a8604c', x + w * 0.28, y + h + 0.3, z - 0.1, 0.22, 0.6, 0.22);
+  for (let f = 0; f * 0.72 + 0.7 < h + 0.1; f++) for (const o of [-0.27, 0.27]) if (mess(k * 7 + f, o) > 0.22) g.box(lit, x + o * w, y + 0.52 + f * 0.72, z + d / 2 + 0.01, 0.34, 0.36, 0.04); else g.box(day ? '#f7f3e4' : '#3a4a6e', x + o * w, y + 0.52 + f * 0.72, z + d / 2 + 0.01, 0.34, 0.36, 0.04);
 }
-function outside() {
+function outside(day) { // day=朝の景色。町も丘も、夜と同じ物
   const o = new THREE.Group(), g = new Geo(); g.fine = 0.7;
   // 地面
   const at = (x, z) => [x, land(x, z), z], tint = (x, z) => (Math.abs(z - river(x)) < 1.5 ? '#8fb6e8' : Math.abs(z + 33 + Math.sin(x * 0.1) * 2) < 0.9 ? '#b9ad97' : z < -48 ? '#5c8f78' : ['#6fae62', '#68a65e', '#76b467'][Math.floor(mess(Math.round(x), Math.round(z)) * 3)]), xs = [], zs = []; for (let x = -74; x <= 74; x += 3) xs.push(x); for (let z = 12; z > -66; z -= z > -6 ? 6 : 1.9) zs.push(z);
   for (let i = 1; i < xs.length; i++) for (let j = 1; j < zs.length; j++) { const a = xs[i - 1], b = xs[i], n = zs[j - 1], f = zs[j]; g.quad(tint((a + b) / 2, (n + f) / 2), at(a, n), at(b, n), at(b, f), at(a, f)); }
   // 町。川の向こうに、家が並ぶ
-  let k = 0; for (let row = 0; row < 5; row++) for (let x = -44; x < 46; x += 3.1) { k++; const z = -29.5 - row * 3.9 - mess(k) * 1.1; if (mess(k, 5) < 0.2 || Math.abs(z + 33 + Math.sin(x * 0.1) * 2) < 1.4) continue; house(g, x + mess(k, 3) * 1.2 + (row % 2) * 1.5, z, k); }
+  let k = 0; for (let row = 0; row < 5; row++) for (let x = -44; x < 46; x += 3.1) { k++; const z = -29.5 - row * 3.9 - mess(k) * 1.1; if (mess(k, 5) < 0.2 || Math.abs(z + 33 + Math.sin(x * 0.1) * 2) < 1.4) continue; house(g, x + mess(k, 3) * 1.2 + (row % 2) * 1.5, z, k, day); }
   for (let x = -45; x < 46; x += 4.5) { const z = -31.7 + Math.sin(x * 0.1) * -2, y = land(x, z); g.stand('#4b5a63', x, y, z, 0.09, 1.3, 0.09); g.put('ball', '#ffe08a', x, y + 1.4, z, 0.3, 0.3, 0.3); } // 街灯
   // 時計台と、観覧車（昼に見た遊園地）
   { const x = -11, z = -40, y = land(x, z); g.stand('#d9c3a0', x, y, z, 1.7, 5.2, 1.7); g.box('#a8604c', x, y + 5.25, z, 2, 0.2, 2); g.put('cone', '#4c7d9c', x, y + 6.3, z, 2.3, 2, 2.3, 0.39); g.put('tube', '#ffe9a0', x, y + 4.3, z + 0.87, 1.15, 0.06, 1.15, 0, Math.PI / 2); g.box('#4a3413', x, y + 4.45, z + 0.93, 0.08, 0.36, 0.04).box('#4a3413', x + 0.13, y + 4.3, z + 0.93, 0.28, 0.08, 0.04); }
@@ -51,6 +55,11 @@ function outside() {
   for (let i = 0; i < 46; i++) { const x = -40 + mess(i, 11) * 78, z = -9 - mess(i, 12) * 14; (i % 3 ? pine : bushy)(g, x, z, 0.75 + mess(i, 13) * 0.6); }
   for (let i = 0; i < 40; i++) { const x = -50 + i * 2.6 + mess(i, 21), z = -50 - mess(i, 22) * 8; pine(g, x, z, 1.1 + mess(i, 23) * 0.5); }
   for (const [x, z, s] of [[-18.3, -4.4, 1.5], [-20.6, -3.2, 1.2], [-22.4, -5.2, 1.8], [-25.2, -3.4, 1.4], [-28.4, -4.6, 1.9], [-32, -3.3, 1.5], [-36, -5, 1.9], [5.6, -3.4, 1.7], [7.8, -1.6, 1.35], [9.6, -4.2, 1.9], [12.6, -2, 1.5], [6.3, -6, 1.5], [16, -4, 1.8]]) pine(g, x, z, s);
+  if (day) { // 朝の空と、日ざし、白い雲
+    o.add(sunlit(g)); const sky = new THREE.PlaneGeometry(330, 74, 1, 10).translate(0, 28, -72), sc = [], lo = new THREE.Color('#e2f4fc'), hi = new THREE.Color('#5fb2ee'), p = sky.attributes.position; for (let i = 0; i < p.count; i++) { C.copy(lo).lerp(hi, smooth(-3, 26, p.getY(i)) ** 0.7); sc.push(C.r, C.g, C.b); } sky.setAttribute('color', new THREE.Float32BufferAttribute(sc, 3)); const q = new Geo(); q.put('ball', '#fff3b8', 6, 7, -71, 4.6, 4.6, 0.2);
+    for (let i = 0; i < 9; i++) { const x = -52 + i * 13 + mess(i, 71) * 6, y = 4.5 + mess(i, 72) * 11, s = 1.6 + mess(i, 73) * 1.8; for (const [a, b, r] of [[0, 0.2, 1], [-0.9, -0.05, 0.72], [0.9, 0, 0.78], [1.6, -0.2, 0.45], [-1.55, -0.2, 0.42]]) q.put('ball', '#ffffff', x + a * s, y + b * s, -70, r * s * 1.5, r * s, 0.5); }
+    o.add(new THREE.Mesh(sky, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false })), new THREE.Mesh(q.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }))); return o;
+  }
   o.add(moonlit(g));
   // 空。地平線の近くほど明るい。星と、三日月
   const sky = new THREE.PlaneGeometry(330, 74, 1, 10).translate(0, 28, -72), sc = [], lo = new THREE.Color('#4a5ea6'), hi = new THREE.Color('#0e1738'), p = sky.attributes.position; for (let i = 0; i < p.count; i++) { C.copy(lo).lerp(hi, smooth(-3, 24, p.getY(i)) ** 0.6); sc.push(C.r, C.g, C.b); } sky.setAttribute('color', new THREE.Float32BufferAttribute(sc, 3)); o.add(new THREE.Mesh(sky, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false })));
@@ -142,8 +151,9 @@ const LAMPS = bays.map((x) => [x, 2.72, -0.95]);
 function lamps(g) { for (const [x, y, z] of LAMPS) { const up = lerp(HB, HF, (z - B) / (F - B)) - 0.1; g.put('post', '#39424a', x, (y + up) / 2, z, 0.035, up - y, 0.035); g.put('cone', '#2f7d58', x, y - 0.02, z, 0.62, 0.26, 0.62).put('tube', '#2f7d58', x, y + 0.12, z, 0.16, 0.12, 0.16); g.put('ball', '#fff0a0', x, y - 0.17, z, 0.25, 0.22, 0.25); } }
 function bunting(g) { const y = 3.06, z = B + 0.42; bays.forEach((x, k) => { for (let i = 0; i < 7; i++) { const u = (i + 0.5) / 7, dx = (u - 0.5) * BAY, dy = -Math.sin(u * Math.PI) * 0.2; g.put('cone', ['#e4572e', '#f6c453', '#3f9a6b', '#2e86ab', '#8e5ea2'][(i + k * 2) % 5], x + dx, y + dy - 0.1, z, 0.22, 0.24, 0.03, 0, 0, Math.PI); g.box('#f5ecd8', x + dx, y + dy + 0.02, z, BAY / 7 + 0.02, 0.018, 0.018, 0, 0, -Math.cos(u * Math.PI) * 0.22); } }); } // おかえりの旗
 
+export const morningView = () => outside(true); // 朝に使う、窓の外
 export function makeDepot() {
-  const o = new THREE.Group(), g = new Geo(); yard(g); walls(g); floor(g); things(g); lamps(g); bunting(g); const roof = frame(g).mesh(); roof.castShadow = false; o.add(g.mesh(), roof, outside()); // 屋根は影を落とさない（中が暗くなりすぎる）
+  const o = new THREE.Group(), g = new Geo(); yard(g); walls(g); floor(g); things(g); lamps(g); bunting(g); const roof = frame(g).mesh(); roof.castShadow = false; o.add(g.mesh(), roof, outside()); o.userData.night = o.children[2]; // 屋根は影を落とさない（中が暗くなりすぎる）
   // 窓ガラス: うすい青と、ななめの光
   const glass = new Geo(), z = B - T * 0.55 - 0.03; for (const x of bays) { const s = arch(new THREE.Shape(), x, WIN.y0, WIN.w, WIN.y1); add(glass, new THREE.ShapeGeometry(s, 12), '#9cc4ff', [0, 0, z]); } const pane = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.07, fog: false, depthWrite: false }); o.add(new THREE.Mesh(glass.build(), pane));
   // ランプの光。上は明るく、下へ行くほど消える

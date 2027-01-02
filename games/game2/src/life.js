@@ -18,27 +18,27 @@ function auto(kind, c) { // 車。+z が前
 function dog(c) { const g = new Geo(); g.box(c, 0, 0.16, 0, 0.12, 0.12, 0.28).box(c, 0, 0.26, 0.17, 0.12, 0.13, 0.14).box('#4a3426', 0, 0.24, 0.25, 0.05, 0.05, 0.04).box(c, 0, 0.25, -0.17, 0.04, 0.14, 0.04, 0, -0.5); for (const x of [-1, 1]) { g.box('#4a3426', x * 0.07, 0.29, 0.15, 0.03, 0.1, 0.07); for (const z of [-1, 1]) g.box(c, x * 0.04, 0.06, z * 0.1, 0.035, 0.12, 0.035); } return g.mesh(); }
 // 対向列車。-x が前。[先頭, 中ほど…, 最後]
 const wheels = (g) => { for (const x of [-0.3, 0.3]) for (const z of [-0.17, 0.17]) g.put('tube', '#3a3f44', x, 0.22, z, 0.2, 0.06, 0.2, 0, Math.PI / 2); g.box('#4a5056', 0, 0.3, 0, 0.8, 0.08, 0.4).box('#4a5056', 0, 0.3, 0, 1, 0.05, 0.08); };
-function coach(body, line, end) { // 電車。end: -1=先頭 1=最後 0=中
+export function coach(body, line, end) { // 電車。end: -1=先頭 1=最後 0=中
   const g = new Geo(); wheels(g); g.box(body, 0, 0.68, 0, 0.94, 0.68, 0.62).box(line, 0, 0.46, 0, 0.945, 0.12, 0.63).box('#8b969c', 0, 1.05, 0, 0.9, 0.08, 0.54).box('#a9b3b8', 0.1, 1.12, 0, 0.36, 0.08, 0.34);
   for (const x of [-0.28, 0, 0.28]) g.box('#ffe7a3', x, 0.78, 0, 0.2, 0.24, 0.64); if (end) { const e = end * 0.47; g.box('#22313a', e, 0.82, 0, 0.03, 0.26, 0.5).box(line, e, 0.46, 0, 0.04, 0.16, 0.58); for (const z of [-0.2, 0.2]) g.box(end < 0 ? '#fff3b0' : '#d64933', e * 1.03, 0.5, z, 0.04, 0.09, 0.1); } return g.mesh();
 }
-function swift(body, line, end) { // 鼻の長い、速そうな電車
+export function swift(body, line, end) { // 鼻の長い、速そうな電車
   const g = new Geo(); wheels(g); if (!end) g.box(body, 0, 0.64, 0, 0.98, 0.58, 0.6); else { g.box(body, -end * 0.2, 0.64, 0, 0.58, 0.58, 0.6).put('ball', body, end * 0.1, 0.58, 0, 0.95, 0.66, 0.6).box('#22313a', end * 0.22, 0.79, 0, 0.24, 0.13, 0.36, 0, 0, -end * 0.5); for (const z of [-0.17, 0.17]) g.put('ball', end < 0 ? '#fff3b0' : '#d64933', end * 0.47, 0.5, z, 0.1, 0.08, 0.12); }
   g.box(line, -end * 0.17, 0.5, 0, end ? 0.66 : 0.985, 0.09, 0.61).put('half', body, -end * 0.2, 0.93, 0, 0.24, end ? 0.56 : 0.98, 0.6, 0, 0, Math.PI / 2); for (let i = 0; i < (end ? 2 : 4); i++) g.box('#ffe7a3', (end ? -end * (0.14 + i * 0.22) : -0.33 + i * 0.22), 0.74, 0, 0.13, 0.15, 0.615); return g.mesh();
 }
 function diesel(c) { const g = new Geo(); wheels(g); g.box(c, 0.16, 0.6, 0, 0.66, 0.5, 0.5).box(c, -0.28, 0.72, 0, 0.36, 0.74, 0.62).box('#22313a', -0.47, 0.88, 0, 0.03, 0.24, 0.5).box('#ffe7a3', -0.28, 0.88, 0, 0.2, 0.2, 0.64).box('#fffaf0', 0, 0.46, 0, 0.99, 0.08, 0.63).box('#4b5a63', 0.3, 0.9, 0, 0.14, 0.16, 0.14); for (const z of [-0.2, 0.2]) g.box('#fff3b0', -0.48, 0.5, z, 0.04, 0.1, 0.1); return g.mesh(); }
 function load(c) { const g = new Geo(); wheels(g); g.box('#6b5a4a', 0, 0.38, 0, 0.96, 0.08, 0.56).box(c, 0, 0.72, 0, 0.88, 0.58, 0.54); for (let i = 0; i < 6; i++) g.box(shade(c, 0.82), -0.36 + i * 0.145, 0.72, 0, 0.04, 0.5, 0.56); return g.mesh(); }
-const TRAINS = [
+export const TRAINS = [
   () => [-1, 0, 0, 0, 1].map((e) => coach('#f4f1e6', '#e07a2f', e)), () => [-1, 0, 0, 1].map((e) => coach('#dfe9ec', '#3f9a6b', e)),
   () => [-1, 0, 0, 0, 0, 1].map((e) => swift('#ffffff', '#2e6fb0', e)), () => [-1, 0, 0, 0, 1].map((e) => swift('#e24a4a', '#ffffff', e)),
   () => [diesel('#d0523d'), load('#2e86ab'), load('#f3a712'), makeCar('石炭', '#8e5ea2'), load('#3f9a6b'), makeCar('タンク', '#e07a2f')],
 ];
-function planeShape(c) { // +x が前
+export function planeShape(c) { // +x が前
   const o = new THREE.Group(), g = new Geo(); g.put('ball', c, 0.1, 0, 0, 1.7, 0.5, 0.46).put('cone', c, -0.85, 0.04, 0, 0.36, 0.9, 0.3, 0, 0, Math.PI / 2).box('#ffffff', 0.2, 0.3, 0, 0.5, 0.05, 2.7).box('#ffffff', 0.2, -0.12, 0, 0.5, 0.05, 2.5).box('#ffffff', -1.15, 0.05, 0, 0.3, 0.04, 0.95).box('#ffffff', -1.18, 0.25, 0, 0.3, 0.42, 0.05).put('ball', '#bfe3f0', 0.02, 0.24, 0, 0.44, 0.3, 0.28);
   for (const z of [-0.95, 0.95]) g.box('#8a6a4a', 0.2, 0.09, z, 0.05, 0.4, 0.05).box(c, 0.2, 0.33, z * 1.15, 0.5, 0.02, 0.34); for (const z of [-0.26, 0.26]) g.put('tube', '#2b2b2b', 0.35, -0.38, z, 0.2, 0.07, 0.2, 0, Math.PI / 2).box('#8a6a4a', 0.35, -0.25, z, 0.05, 0.24, 0.05);
   const p = new Geo(); p.box('#5a4634', 0, 0, 0, 0.04, 1.1, 0.1).put('ball', '#ffd34d', 0.04, 0, 0, 0.16, 0.16, 0.16); const prop = p.mesh(); prop.position.x = 0.98; o.add(g.mesh(), prop); o.prop = prop; return o;
 }
-function birdShape(c) { // 羽は、V字を上下につぶして羽ばたく
+export function birdShape(c) { // 羽は、V字を上下につぶして羽ばたく
   const b = new Geo(), w = new Geo(), o = new THREE.Group(); b.put('ball', c, 0, 0, 0, 0.44, 0.15, 0.15).put('ball', c, 0.22, 0.05, 0, 0.14, 0.13, 0.13).put('cone', '#f2a33a', 0.33, 0.04, 0, 0.05, 0.12, 0.05, 0, 0, -Math.PI / 2).box(c, -0.26, 0.01, 0, 0.14, 0.02, 0.12);
   for (const e of [-1, 1]) for (const k of [1, 0]) { const a = [0.1, 0, 0], d = [0, 0.24, e * 0.62], q = [-0.1, 0, 0]; k ? w.quad(c, a, d, q, q) : w.quad(c, a, q, d, d); } const m = w.mesh(); o.add(b.mesh(), m); o.wing = m; return o;
 }
