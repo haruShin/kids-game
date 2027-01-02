@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>夜行編成（試作 a 並べて伸ばす）</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #131a33; overscroll-behavior: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  #safe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #memo { position: fixed; inset: auto 12px 12px; padding: 16px; border-radius: 12px; background: #fff; color: #222; font: 16px/1.7 system-ui, sans-serif; white-space: pre-line; box-shadow: 0 2px 16px #0003; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="safe"></div>
+<div id="memo" hidden></div>
+<script>
+'use strict';
+/* ========== TUNING: 調整する数値。触ったあとの修正は、まずここだけで試す ========== */
+const TUNING = {
+  age: 18,           // 対象年齢（いちばん下）。触れる範囲の大きさが決まる
+  cap: 8,            // 何両までつなげるか
+  goals: [20, 35, 60, 90, 130, 180, 240, 310, 395, 490, 600, 740], // 駅ごとの売上の目標
+  hintAfter: 6,      // 何秒触られなければ、選ぶ車両をゆらすか
+  volume: 0.25,      // 音の大きさ（0〜1）
+  step: 0.3,         // 発車のとき、1両が働く秒数
+  hurry: 0.9,        // 後ろの車両ほど短くする割合
+  tally: 1,          // 売上を目標と比べて見せる秒数
+};
+
+/* ========== KIT: 共通の土台。原則さわらない ========== */
+const KIT = (() => {
+  const cv = document.getElementById('c'), g = cv.getContext('2d');
+  const memo = document.getElementById('memo');
+  const k = { g, w: 0, h: 0, idle: 0, feedback: 0, paused: false, sparks: [] };
+  k.minTarget = TUNING.age <= 5 ? 126 : TUNING.age <= 8 ? 95 : 63;
+  k.log = { opened: performance.now(), firstHit: null, hits: 0, misses: 0, finished: 0, replays: 0 };
+  let ac = null, last = 0, adult = null;
+
+  k.sound = (freq = 440, dur = 0.18, type = 'sine', slide = 1) => {
+    if (!ac || ac.state !== 'running') return;
+    const t = ac.currentTime, o = ac.createOscillator(), a = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(30, freq * slide), t + dur);
+    a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(TUNING.volume, t + 0.01);
+    a.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+  };
+  k.ctx = () => (ac && ac.state === 'running' ? ac : null); // 連結などの凝った音を作るための窓口
+  // 触った場所に出る反応。必ず見える形にし、数を数える
+  k.react = (x, y, color = '#c9b48a', n = 5) => {
+    k.feedback++;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 60 + Math.random() * 160;
+      k.sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: 0, color });
+    }
+    if (k.sparks.length > 200) k.sparks.splice(0, k.sparks.length - 200);
+  };
+  k.circle = (x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 7); g.fill(); };
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    k.w = window.innerWidth; k.h = window.innerHeight;
+    cv.width = k.w * dpr; cv.height = k.h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const c = getComputedStyle(document.getElementById('safe')), e = ['Left', 'Top', 'Right', 'Bottom'].map((s) => Math.max(10, parseFloat(c['padding' + s]) || 0)); k.pad = { l: e[0], t: e[1], r: e[2], b: e[3] }; // 切り欠きと、ホームへ戻る操作の分を空ける
+    GAME.layout();
+  }
+  function showMemo() {
+    const l = k.log, s = l.firstHit === null ? 'まだ' : ((l.firstHit - l.opened) / 1000).toFixed(1) + '秒';
+    memo.textContent = `観察メモ（送信も保存もしません）\n最初に正しく触るまで: ${s}\n正しく触った: ${l.hits}回\n外れた: ${l.misses}回\n最後まで遊んだ: ${l.finished}回\nもう一度始めた: ${l.replays}回\n（この枠を触ると閉じます）`;
+    memo.hidden = false;
+  }
+  memo.addEventListener('pointerdown', () => { memo.hidden = true; });
+
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (!ac) { const C = window.AudioContext || window.webkitAudioContext; if (C) ac = new C(); }
+    if (ac && ac.state !== 'running') ac.resume().catch(() => {});
+    if (k.paused) return;
+    k.idle = 0;
+    if (e.clientX < 44 && e.clientY < 44) adult = setTimeout(showMemo, 1500); // 左上の長押し
+    if (GAME.down(e.clientX, e.clientY, e.pointerId)) { k.log.hits++; k.log.firstHit ??= performance.now(); }
+    else { k.log.misses++; k.react(e.clientX, e.clientY); k.sound(220, 0.08); }
+  });
+  cv.addEventListener('pointermove', (e) => { if (!k.paused) GAME.move(e.clientX, e.clientY, e.pointerId); });
+  for (const t of ['pointerup', 'pointercancel']) cv.addEventListener(t, (e) => { clearTimeout(adult); GAME.up(e.clientX, e.clientY, e.pointerId, t === 'pointercancel'); });
+  for (const t of ['contextmenu', 'dblclick', 'gesturestart', 'selectstart']) document.addEventListener(t, (e) => e.preventDefault());
+  document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+  document.addEventListener('visibilitychange', () => {
+    k.paused = document.hidden;
+    clearTimeout(adult);
+    if (ac) (k.paused ? ac.suspend() : ac.resume()).catch(() => {});
+    last = 0;
+  });
+
+  function frame(now) {
+    const dt = last ? Math.min((now - last) / 1000, 0.05) : 0; last = now;
+    if (!k.paused) {
+      k.idle += dt;
+      GAME.update(dt);
+      g.clearRect(0, 0, k.w, k.h);
+      GAME.draw();
+      k.sparks = k.sparks.filter((p) => (p.t += dt) < 0.5);
+      for (const p of k.sparks) { p.x += p.vx * dt; p.y += p.vy * dt; k.circle(p.x, p.y, 7 * (1 - p.t * 2), p.color); }
+      k.circle(14, 14, 3, '#fff3');
+    }
+    requestAnimationFrame(frame);
+  }
+  k.start = () => { window.addEventListener('resize', resize); resize(); requestAnimationFrame(frame); };
+  return k;
+})();
+
+/* ========== 音。game2 の連結・継ぎ目の音を引き継ぎ、数字が伸びる音を足した ========== */
+const SOUND = (() => {
+  let ac = null, out = null, noise = null;
+  function ready() {
+    const c = KIT.ctx(); if (!c) return null;
+    if (c !== ac) {
+      ac = c; const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6; out = c.createGain(); out.gain.value = TUNING.volume * 3; out.connect(comp).connect(c.destination);
+      noise = c.createBuffer(1, c.sampleRate, c.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return c;
+  }
+  const env = (t, a, peak, d) => { const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); return g; };
+  function hiss(t, type, freq, q, a, peak, d) { const s = ac.createBufferSource(), f = ac.createBiquadFilter(); s.buffer = noise; f.type = type; f.frequency.value = freq; f.Q.value = q; s.connect(f).connect(env(t, a, peak, d)).connect(out); s.start(t, Math.random() * 0.4); s.stop(t + a + d + 0.05); }
+  function tone(t, type, f0, f1, a, peak, d) { const o = ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + a + d); o.connect(env(t, a, peak, d)).connect(out); o.start(t); o.stop(t + a + d + 0.05); }
+  const SCALE = [0, 2, 4, 7, 9], hz = (i) => 262 * 2 ** ((Math.floor(i / 5) * 12 + SCALE[i % 5]) / 12);
+  const on = (f) => (...a) => { const c = ready(); if (c) f(c.currentTime, ...a); };
+  return {
+    clank: on((t, k = 1) => { tone(t, 'sine', 150, 60, 0.003, 0.9 * k, 0.14); for (const [f, p] of [[1130, 0.2], [1730, 0.15], [2610, 0.08]]) tone(t, 'sine', f, f * 0.98, 0.002, p * k, 0.2); hiss(t, 'bandpass', 1900, 2, 0.002, 0.7 * k, 0.06); }),
+    lift: on((t) => { tone(t, 'sine', 420, 560, 0.004, 0.2, 0.07); hiss(t, 'highpass', 3000, 0.7, 0.002, 0.08, 0.04); }),
+    back: on((t) => tone(t, 'sine', 330, 240, 0.005, 0.2, 0.1)),
+    earn: on((t, i) => { tone(t, 'triangle', hz(i), hz(i), 0.004, 0.42, 0.22); tone(t, 'sine', hz(i) * 2, hz(i) * 2, 0.004, 0.14, 0.16); }),
+    boost: on((t, i) => { tone(t, 'sawtooth', hz(i) / 2, hz(i), 0.01, 0.14, 0.2); hiss(t, 'bandpass', 800, 0.8, 0.02, 0.3, 0.2); }),
+    thud: on((t, heavy) => { tone(t, 'sine', 130 - heavy * 5, 42, 0.003, 0.5 + heavy * 0.045, 0.12 + heavy * 0.012); hiss(t, 'lowpass', 500, 0.8, 0.002, 0.25 + heavy * 0.03, 0.08); }),
+    creak: on((t) => { tone(t, 'sawtooth', 190, 150, 0.08, 0.05, 0.5); hiss(t, 'bandpass', 2600, 9, 0.1, 0.25, 0.7); }),
+    crash: on((t) => { hiss(t, 'lowpass', 900, 0.6, 0.003, 0.8, 0.3); tone(t, 'sine', 110, 38, 0.003, 0.8, 0.25); }),
+    joint: on((t) => { tone(t, 'sine', 100, 46, 0.004, 0.3, 0.12); hiss(t, 'lowpass', 420, 0.8, 0.003, 0.25, 0.08); }),
+    pass: on((t) => [7, 9, 10, 12].forEach((i, k) => tone(t + k * 0.08, 'triangle', hz(i), hz(i), 0.005, 0.34, 0.35))),
+    stop: on((t) => [5, 3, 0].forEach((i, k) => tone(t + k * 0.16, 'triangle', hz(i), hz(i), 0.01, 0.3, 0.4))),
+  };
+})();
+
+/* ========== 画面の部品。試作 a と c で共通 ========== */
+const UI = (() => {
+  const g = KIT.g, FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
+  const INK = '#f4ecd8', DIM = '#a9b0cc', GOLD = '#ffc857', GO = '#3fa66a', BAD = '#ff8f70';
+  function text(s, x, y, size, color = INK, align = 'left', bold = false, max) { g.font = `${bold ? 700 : 500} ${size}px ${FONT}`; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; if (max) g.fillText(s, x, y, max); else g.fillText(s, x, y); }
+  function wrap(s, x, y, width, size, line, color, align = 'left') { g.font = `500 ${size}px ${FONT}`; const rows = ['']; for (const ch of s) { if (rows.at(-1) && g.measureText(rows.at(-1) + ch).width > width && !'。、'.includes(ch)) rows.push(''); rows[rows.length - 1] += ch; } rows.forEach((r, i) => text(r, x, y + i * line, size, color, align)); return rows.length; }
+  function box(x, y, w, h, r, fill, stroke, lw = 2) { g.beginPath(); g.roundRect(x, y, w, h, r); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); } }
+  function button(r, label, sub, color = GO, press = 0) { box(r.x, r.y + 5, r.w, r.h - 5, 16, '#0006'); box(r.x, r.y + press * 4, r.w, r.h - 5, 16, color); const cy = r.y + press * 4 + (r.h - 5) / 2; text(label, r.x + r.w / 2, sub ? cy - 9 : cy, 21, '#fff', 'center', true); if (sub) text(sub, r.x + r.w / 2, cy + 15, 13, '#fffc', 'center'); }
+  // 夜の町。走った分だけ流れる
+  function night(shift, ground) {
+    const { w, h } = KIT, sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#0f1530'); sky.addColorStop(1, '#2a2f5c'); g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) KIT.circle((i * 137.5) % w, (i * 71.3) % (ground * 0.8), i % 7 ? 0.8 : 1.5, '#fff8');
+    for (const [deep, far, tint] of [[0.35, 1.5, '#1d2450'], [1, 1, '#161b3d']]) for (let i = -1; i < w / 46 + 2; i++) {
+      const k = i + Math.floor((shift * deep) / 46), x = i * 46 - ((shift * deep) % 46), n = Math.abs(Math.sin(k * 12.9898 + deep * 9) * 43758.5) % 1, tall = (22 + n * 46) * far; g.fillStyle = tint; g.fillRect(x, ground - tall, 42, tall);
+      if (deep === 1) for (let q = 0; q < 4; q++) if ((n * (97 + q * 31)) % 1 > 0.5) { g.fillStyle = '#ffc85799'; g.fillRect(x + 7 + (q % 2) * 18, ground - tall + 8 + (q >> 1) * 14, 7, 7); }
+    }
+    g.fillStyle = '#11162f'; g.fillRect(0, ground, w, h - ground);
+  }
+  const inside = (r, x, y, m = 0) => x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m;
+  const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+  return { INK, DIM, GOLD, GO, BAD, text, wrap, box, button, night, inside, mid };
+})();
+
+/* ========== 試作 a の規則。絵も音も使わない。自動で何千回も遊ばせて、強さの偏りを調べるため（sim-a.mjs） ========== */
+const RULES = (() => {
+  // kind: 客=人を運ぶ / 貨=荷物を運ぶ / 補=手伝う
+  const CARS = {
+    coach: { name: '客車', kind: '客', text: '+12。隣の「客」1両につき +8' },
+    freight: { name: '貨車', kind: '貨', text: '+8。前に続く「貨」1両につき +9' },
+    sleeper: { name: '寝台車', kind: '客', text: '後ろの車両1両につき +5' },
+    lounge: { name: '展望車', kind: '客', text: '+6。最後尾なら +40' },
+    cabin: { name: '個室車', kind: '客', text: '+6。隣に「客」がなければ +22' },
+    diner: { name: '食堂車', kind: '補', text: '両隣の「客」の売上を2倍' },
+    mail: { name: '郵便車', kind: '貨', text: '編成の車種の数 ×5' },
+    vault: { name: '金庫車', kind: '貨', text: '+6。走るたび +5 育つ' },
+    coal: { name: '石炭車', kind: '補', text: 'これより後ろの売上を +40%' },
+    pusher: { name: '補機', kind: '補', text: 'すぐ後ろの車両が2回働く' },
+    twin: { name: '双子車', kind: '補', text: '前の車両と同じ働きをする' },
+    bank: { name: '両替車', kind: '補', text: 'ここまでの売上を +30%' },
+  };
+  const IDS = Object.keys(CARS);
+  const kindOf = (c) => (c ? CARS[c.id].kind : '');
+  // 先頭から順に働く。steps は、画面で1両ずつ見せるための記録
+  function run(train) {
+    let sum = 0, boost = 1; const steps = [];
+    const n = train.length, kinds = new Set(train.map((c) => c.id)).size;
+    for (let i = 0; i < n; i++) {
+      let role = train[i], lv = role.lv ?? 1; for (let j = i; role && role.id === 'twin';) { role = train[--j]; if (role && role.id !== 'twin') lv += (role.lv ?? 1) - 1; } // 双子車は、前の車両の役をする
+      const times = i > 0 && train[i - 1].id === 'pusher' ? 1 + (train[i - 1].lv ?? 1) : 1;
+      for (let k = 0; k < times; k++) {
+        const s = { i, add: 0, boost: 0, note: '', from: [], again: k > 0 };
+        if (role?.id === 'coal') { boost += 0.4 + (lv - 1) * 0.2; s.boost = boost; s.note = '勢い'; }
+        else if (role?.id === 'bank') { s.add = Math.round(sum * (0.3 + (lv - 1) * 0.15)); s.note = `+${30 + (lv - 1) * 15}%`; }
+        else if (role && role.id !== 'diner' && role.id !== 'pusher') {
+          const near = [i - 1, i + 1].filter((j) => train[j]); let v = 0;
+          if (role.id === 'coach') { const c = near.filter((j) => kindOf(train[j]) === '客'); v = 12 + c.length * 8; s.from.push(...c); }
+          if (role.id === 'freight') { v = 8; for (let j = i - 1; j >= 0 && kindOf(train[j]) === '貨'; j--) { v += 9; s.from.push(j); } }
+          if (role.id === 'sleeper') v = (n - 1 - i) * 5;
+          if (role.id === 'lounge') v = i === n - 1 ? 40 : 6;
+          if (role.id === 'cabin') v = near.some((j) => kindOf(train[j]) === '客') ? 6 : 22;
+          if (role.id === 'mail') v = kinds * 5;
+          if (role.id === 'vault') v = 6 + (role.grown ?? 0) * 5;
+          v *= 1 + (lv - 1) * 0.6;
+          let by = 1; if (kindOf(role) === '客') for (const j of near) if (train[j].id === 'diner') { by *= 2 + ((train[j].lv ?? 1) - 1) * 0.5; s.from.push(j); }
+          if (by > 1) { v *= by; s.note = `×${+by.toFixed(1)}`; }
+          s.add = Math.round(v * boost);
+        }
+        sum += s.add; s.sum = sum; steps.push(s);
+      }
+    }
+    return { total: sum, steps };
+  }
+  const TOP = 3; // 同じ車種を重ねると上がる段の、いちばん上
+  const grow = (train) => { for (const c of train) if (c.id === 'vault') c.grown = (c.grown ?? 0) + 1; };
+  function offers(rnd) { const pool = [...IDS], out = []; while (out.length < 3) out.push({ id: pool.splice(Math.floor(rnd() * pool.length), 1)[0] }); return out; }
+  const start = () => [{ id: 'coach' }, { id: 'freight' }];
+  return { CARS, IDS, TOP, run, grow, offers, start };
+})();
+
+/* ========== GAME: 試作 a「並べて伸ばす」 ========== */
+const GAME = (() => {
+  const { CARS, TOP } = RULES, { INK, DIM, GOLD, BAD, text, wrap, box, inside, mid } = UI, g = KIT.g, CAP = TUNING.cap, LAST = TUNING.goals.length;
+  const TINT = { 客: '#3f78b5', 貨: '#a9683c', 補: '#7a559c' };
+  let phase, station, train, offers, pick, sel, drag, steps, at, clock, sum, shown, boost, speed, result, L = {}, t = 0, shift = 0, press = 0, pops = [], best = 0, plan = null;
+  const goal = () => TUNING.goals[Math.min(station, LAST - 1)];
+  function begin() { phase = 'plan'; station = 0; train = RULES.start(); next(); }
+  function next() { offers = RULES.offers(Math.random); pick = sel = drag = plan = null; steps = []; sum = shown = 0; boost = 1; phase = 'plan'; }
+
+  /* --- 並べる場所 --- */
+  function layout() {
+    const { w, h, pad } = KIT, wide = w >= 620, low = h < 480, cols = wide ? CAP : 4, gap = 6;
+    const cw = Math.min(112, (w - pad.l - pad.r) / cols), x0 = (w - cw * cols) / 2, hud = low ? 66 : 92, rows = CAP / cols, free = h - pad.t - pad.b;
+    const btn = 68, info = low ? 30 : 48, card = low ? free - hud - info - 100 - 18 : Math.min(190, Math.max(140, free * 0.24));
+    const ch = Math.min(118, low ? 100 : (free - hud - info - card - btn - 30) / rows), y0 = pad.t + hud + (low ? 2 : Math.max(0, (free - hud - info - card - btn - 30 - ch * rows) / 2));
+    const cells = Array.from({ length: CAP }, (_, i) => { const r = Math.floor(i / cols), c = r % 2 ? cols - 1 - (i % cols) : i % cols; return { x: x0 + c * cw, y: y0 + r * ch, w: cw, h: ch }; }); // 2段のときは、線路が折り返す
+    const infoY = y0 + ch * rows + 4, cy = low ? infoY + info : h - pad.b - btn - 12 - card, bw = low ? 170 : 0, all = Math.min(w - pad.l - pad.r - (bw ? bw + gap * 2 : 0), low ? 700 : 560), cardW = (all - gap * 2) / 3, cx = (w - all - (bw ? bw + gap * 2 : 0)) / 2;
+    const cards = [0, 1, 2].map((i) => ({ x: cx + i * (cardW + gap), y: cy, w: cardW, h: card }));
+    const go = low ? { x: cx + all + gap * 2, y: cy + (card - 76) / 2, w: bw, h: 76 } : { x: (w - Math.min(360, w - 40)) / 2, y: h - pad.b - btn, w: Math.min(360, w - 40), h: btn };
+    L = { cells, cards, go, cols, rows, cw, ch, x0, y0, infoY, info, hud, low };
+  }
+
+  /* --- つなぐ・戻す --- */
+  function undo() { // この駅で選んだ車両を、ホームへ戻す
+    if (!pick) return; const i = train.indexOf(pick.car);
+    if (pick.how === 'add') train.splice(i, 1); else if (pick.how === 'swap') train[i] = pick.old; else pick.car.lv--;
+    offers[pick.from] = { id: pick.id }; pick = null;
+  }
+  const howAt = (id, i, list = train) => { const c = list[i]; return c && c.id === id && (c.lv ?? 1) < TOP ? 'stack' : list.length < CAP ? 'add' : c ? 'swap' : null; };
+  function place(from, i) {
+    const id = offers[from]?.id; if (!id) return false;
+    if (pick) { const j = train.indexOf(pick.car), was = pick.how; undo(); if (was === 'add' && j < i) i--; }
+    i = Math.min(i, train.length); const how = howAt(id, i); if (!how) return false;
+    if (how === 'stack') { train[i].lv = (train[i].lv ?? 1) + 1; pick = { from, id, how, car: train[i] }; }
+    else { const car = { id }; pick = { from, id, how, car, old: train[i] }; if (how === 'add') train.splice(i, 0, car); else train[i] = car; }
+    pick.car.hit = 1; offers[from] = null; sel = null; SOUND.clank(how === 'stack' ? 1.2 : 1); if (how === 'stack') SOUND.boost(6);
+    return true;
+  }
+  function depart() { phase = 'run'; sel = drag = null; steps = RULES.run(train).steps; at = -1; clock = 0.35; sum = shown = 0; boost = 1; speed = 1; for (const c of train) c.got = 0; SOUND.clank(0.8); }
+
+  function work(s, k) { // 1両が働く
+    const r = L.cells[s.i], p = mid(r), car = train[s.i]; car.hit = 1; car.got += s.add; for (const j of s.from) if (train[j]) train[j].glow = 1;
+    const before = sum; sum = s.sum; if (s.boost) boost = s.boost;
+    const label = s.boost ? `勢い ×${s.boost.toFixed(1)}` : s.add ? `+${s.add}` : ''; if (label) pops.push({ x: p.x, y: r.y + 10, s: label, t: 0, big: Math.min(1, s.add / 120), color: s.boost ? '#9fe3ff' : GOLD });
+    if (s.boost) SOUND.boost(k); else SOUND.earn(Math.min(k + Math.floor(s.add / 40), 16)); SOUND.clank(0.35);
+    KIT.react(p.x, p.y, s.boost ? '#9fe3ff' : GOLD, 3 + Math.min(14, s.add >> 3));
+    if (before < goal() && sum >= goal()) { SOUND.pass(); pops.push({ x: KIT.w / 2, y: L.y0 - 8, s: '目標達成', t: -0.3, big: 0.8, color: '#8ff0b0' }); }
+  }
+  function settle() { // 駅の結果
+    best = Math.max(best, sum);
+    if (sum < goal() || station + 1 >= LAST) {
+      const top = train.reduce((a, b) => (b.got > a.got ? b : a)); result = { win: sum >= goal(), short: goal() - sum, top }; if (result.win) station++;
+      phase = 'end'; clock = 0; KIT.log.finished++; (result.win ? SOUND.pass : SOUND.stop)();
+    } else { RULES.grow(train); station++; next(); }
+  }
+
+  /* --- 触る --- */
+  const cells = () => L.cells.slice(0, Math.min(CAP, train.length + 1));
+  function targets() {
+    if (phase === 'end') return [{ id: 'もう一度', ...L.go }];
+    if (phase !== 'plan') return [];
+    return [...cells().map((r, i) => ({ id: `線路${i + 1}`, ...r })), ...L.cards.map((r, i) => ({ id: `車両${i + 1}`, ...r })), { id: '発車', ...L.go }];
+  }
+  function cellAt(x, y) { let hit = -1, d = 1e9; cells().forEach((r, i) => { const p = mid(r), q = Math.hypot(p.x - x, p.y - y); if (inside(r, x, y, 26) && q < d) { d = q; hit = i; } }); return hit; }
+  function down(x, y, id) {
+    if (phase === 'run' || phase === 'tally') { speed = 3; KIT.react(x, y, DIM); return true; } // 急ぐ
+    if (phase === 'end') { if (clock < 0.7 || !inside(L.go, x, y)) return false; press = 1; KIT.log.replays++; KIT.react(x, y, GOLD, 12); SOUND.clank(); begin(); return true; }
+    if (drag) return false;
+    if (inside(L.go, x, y)) { press = 1; KIT.react(x, y, '#8ff0b0', 14); depart(); return true; }
+    const c = L.cards.findIndex((r) => inside(r, x, y)), i = cells().findIndex((r) => inside(r, x, y));
+    if (c >= 0) { KIT.react(x, y, INK, 6); if (!offers[c]) { undo(); SOUND.back(); return true; } sel = { card: c }; drag = { id, card: c, x, y, x0: x, y0: y }; SOUND.lift(); return true; }
+    if (i >= 0) {
+      if (sel?.card >= 0 && place(sel.card, i)) { KIT.react(x, y, GOLD, 12); return true; }
+      if (!train[i]) return false;
+      sel = { car: train[i] }; drag = { id, car: train[i], x, y, x0: x, y0: y }; KIT.react(x, y, INK, 6); SOUND.lift(); return true;
+    }
+    sel = null; return false;
+  }
+  function move(x, y, id) { if (!drag || drag.id !== id) return; drag.x = x; drag.y = y; if (Math.hypot(x - drag.x0, y - drag.y0) > 9) drag.on = true; }
+  function up(x, y, id, cancel) {
+    if (!drag || drag.id !== id) return; const d = drag; drag = null; if (!d.on || cancel) return;
+    const i = cellAt(x, y);
+    if (d.card >= 0) { if (i >= 0 && place(d.card, i)) KIT.react(x, y, GOLD, 12); else SOUND.back(); return; }
+    const j = train.indexOf(d.car); if (j < 0) return;
+    if (i < 0) { if (pick?.car === d.car && L.cards.some((r) => inside(r, x, y, 10))) { undo(); sel = null; } SOUND.back(); return; }
+    const to = Math.min(i, train.length - 1); if (to !== j) { train.splice(to, 0, train.splice(j, 1)[0]); d.car.hit = 1; SOUND.clank(0.8); KIT.react(x, y, GOLD, 8); } sel = null;
+  }
+
+  /* --- 進める --- */
+  function update(dt) {
+    t += dt; press = Math.max(0, press - dt * 6); for (const c of train) { c.hit = Math.max(0, (c.hit ?? 0) - dt * 5); c.glow = Math.max(0, (c.glow ?? 0) - dt * 2.5); }
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 0.9); shown += (sum - shown) * Math.min(1, dt * 14);
+    const rush = phase === 'run' || phase === 'tally'; shift += dt * (rush ? 260 : phase === 'end' ? 0 : 6);
+    if (phase === 'end') { clock += dt; return; } if (!rush) return;
+    clock -= dt * speed; if (clock > 0) return;
+    if (phase === 'tally') return settle();
+    if (++at < steps.length) { work(steps[at], at); clock = TUNING.step * TUNING.hurry ** at; } else { phase = 'tally'; clock = TUNING.tally; }
+  }
+
+  /* --- 描く --- */
+  function car(c, x, y, w, h) { // 車両の絵。色は種類、中の絵は車種
+    const { kind } = CARS[c.id], bh = h * 0.62, by = y + h * 0.14, u = Math.min(w, h) / 10, cx = x + w / 2, cy = by + bh / 2;
+    for (const q of [0.24, 0.76]) { KIT.circle(x + w * q, by + bh + u * 0.5, u * 1.1, '#0b0e1f'); KIT.circle(x + w * q, by + bh + u * 0.5, u * 0.5, '#8a90ac'); }
+    box(x, by, w, bh, u * 0.9, TINT[kind]); box(x, by, w, u * 0.9, [u * 0.9, u * 0.9, 0, 0], '#fff3');
+    const win = (wx, ww, col = '#ffe2a0') => box(wx, cy - u * 1.2, ww, u * 2.3, u * 0.4, col), line = (col, lw) => { g.strokeStyle = col; g.lineWidth = lw; g.lineCap = g.lineJoin = 'round'; g.beginPath(); };
+    switch (c.id) {
+      case 'coach': for (const q of [-3, -0.9, 1.2]) win(cx + q * u, u * 1.7); break;
+      case 'sleeper': KIT.circle(cx, cy, u * 1.6, '#ffe2a0'); KIT.circle(cx + u * 0.8, cy - u * 0.5, u * 1.4, TINT[kind]); break;
+      case 'lounge': win(cx - u * 3.2, u * 6.4, '#bfe8ff'); g.fillStyle = TINT[kind]; g.fillRect(cx - u * 0.15, cy - u * 1.2, u * 0.3, u * 2.3); break;
+      case 'cabin': win(cx - u * 0.9, u * 1.8); line('#ffe2a0', u * 0.3); g.strokeRect(cx - u * 2.2, cy - u * 1.9, u * 4.4, u * 3.7); break;
+      case 'freight': box(cx - u * 2.9, cy - u * 1.1, u * 2.6, u * 2.6, 2, '#e0b27a'); box(cx + u * 0.3, cy - u * 1.7, u * 2.6, u * 3.2, 2, '#c98f52'); break;
+      case 'mail': box(cx - u * 2.3, cy - u * 1.5, u * 4.6, u * 3, 2, '#f4ecd8'); line('#a9683c', u * 0.35); g.moveTo(cx - u * 2.2, cy - u * 1.3); g.lineTo(cx, cy + u * 0.3); g.lineTo(cx + u * 2.2, cy - u * 1.3); g.stroke(); break;
+      case 'vault': KIT.circle(cx, cy, u * 1.9, '#d8c27a'); KIT.circle(cx, cy, u * 1.2, '#7b6430'); line('#ffe9a8', u * 0.35); g.moveTo(cx, cy - u); g.lineTo(cx, cy + u); g.moveTo(cx - u, cy); g.lineTo(cx + u, cy); g.stroke(); break;
+      case 'diner': KIT.circle(cx, cy, u * 1.8, '#f4ecd8'); KIT.circle(cx, cy, u * 1.1, '#f0a35e'); break;
+      case 'coal': for (const [a, b, r] of [[-1.7, 0.5, 1.2], [1.6, 0.5, 1.2], [0, -0.3, 1.6]]) KIT.circle(cx + a * u, cy + b * u, r * u, '#1a1730'); KIT.circle(cx, cy + u * 0.3, u * 0.6, '#ff8f4a'); break;
+      case 'pusher': line('#ffe2a0', u * 0.7); for (const q of [-1.4, 0.6]) { g.moveTo(cx + (q + 1) * u, cy - u * 1.2); g.lineTo(cx + (q - 0.2) * u, cy); g.lineTo(cx + (q + 1) * u, cy + u * 1.2); } g.stroke(); break; // 後ろへ効く印
+      case 'twin': KIT.circle(cx - u * 0.9, cy, u * 1.5, '#ffe2a0'); KIT.circle(cx + u * 0.9, cy, u * 1.5, '#ffe2a088'); break;
+      case 'bank': KIT.circle(cx, cy, u * 1.8, GOLD); text('+%', cx, cy, u * 1.7, '#5a3d00', 'center', true); break;
+    }
+    KIT.circle(x + u * 1.1, by + u * 0.9, u * 1.15, '#131a33'); text(kind, x + u * 1.1, by + u * 0.95, u * 1.35, INK, 'center', true);
+    if ((c.lv ?? 1) > 1) { box(x + w - u * 3.9, by - u * 1.1, u * 4.2, u * 2.2, u, GOLD); text(`Lv${c.lv}`, x + w - u * 1.8, by, u * 1.6, '#3a2800', 'center', true); }
+  }
+  function rail() { // 折り返す線路
+    const ah = L.ch - 20, y = (r) => L.y0 + r * L.ch + 4 + ah * 0.76 + Math.min(L.cw - 10, ah) * 0.16, xr = L.x0 + L.cols * L.cw; g.strokeStyle = '#4a5078'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, y(0));
+    if (L.rows === 1) g.lineTo(KIT.w, y(0)); else { g.lineTo(xr - 14, y(0)); g.bezierCurveTo(xr + 14, y(0), xr + 14, y(1), xr - 14, y(1)); g.lineTo(0, y(1)); } g.stroke();
+    g.setLineDash([3, 9]); g.lineDashOffset = phase === 'run' || phase === 'tally' ? shift % 12 : 0; g.lineWidth = 9; g.strokeStyle = '#4a507866'; g.stroke(); g.setLineDash([]);
+  }
+  function hud() {
+    const { w, pad } = KIT, x = Math.max(pad.l + 8, w / 2 - 330), r = w - x, y = pad.t, n = Math.min(station + 1, LAST), G = phase === 'end' && result.win ? TUNING.goals[LAST - 1] : goal(), on = phase !== 'plan';
+    text(`${n}駅目`, x + 10, y + 16, 18, INK, 'left', true); text(`/ ${LAST}`, x + 70 + (n > 9 ? 10 : 0), y + 17, 14, DIM);
+    if (boost > 1) text(`勢い ×${boost.toFixed(1)}`, w / 2 + 20, y + 16, 15, '#9fe3ff', 'center', true);
+    text(`目標 ${G}`, r, y + 16, 18, GOLD, 'right', true);
+    const by = y + 32, bw = r - x, k = Math.min(1, shown / G); box(x, by, bw, 22, 11, '#0007'); if (k > 0.02) box(x, by, Math.max(22, bw * k), 22, 11, sum >= G ? '#4fc07e' : '#d99a3a');
+    text(on ? `売上 ${Math.round(shown)}` : '発車すると、先頭から順に働く', w / 2, by + 11.5, on ? 16 : 13, '#fff', 'center', on);
+  }
+  const say = () => {
+    if (phase === 'tally') return sum >= goal() ? `目標より ${sum - goal()} 多い` : `目標まで あと ${goal() - sum}`;
+    if (phase === 'run') return '';
+    if (drag?.on && drag.card >= 0) { const i = cellAt(drag.x, drag.y), id = offers[drag.card].id, how = i >= 0 && howAt(id, i); if (pick) return i >= 0 ? '離すと、さっき選んだ車両と取りかえる' : ''; if (how === 'stack') return `重ねて Lv${(train[i].lv ?? 1) + 1} にする`; if (how === 'swap') return `${CARS[train[i].id].name}を降ろして、入れかえる`; if (how === 'add') return 'ここに差し込む'; }
+    const s = sel?.car ?? (sel?.card >= 0 ? offers[sel.card] : null); if (s) return `${CARS[s.id].name}：${CARS[s.id].text}${s.grown ? `（今は +${6 + s.grown * 5}）` : ''}`;
+    if (pick) return station < 2 ? '並べかえは何度でもできる。よければ発車' : '';
+    return train.length < CAP ? '1両を選んで、好きな所につなぐ' : '満員。同じ車両に重ねるか、入れかえる';
+  };
+  function draw() {
+    UI.night(shift, L.y0 + L.ch * 0.6); rail(); hud();
+    const over = drag?.on ? cellAt(drag.x, drag.y) : -1, open = phase === 'plan' && (sel?.card >= 0 || drag?.on), iw = L.cw - 10;
+    L.cells.forEach((r, i) => {
+      const c = train[i];
+      if (phase === 'plan' && i <= train.length && i < CAP) { if (i === over) box(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 12, '#ffc85744', GOLD, 3); else if (open) box(r.x + 3, r.y + 3, r.w - 6, r.h - 6, 12, null, '#ffffff33', 1.5); }
+      if (!c) { if (phase === 'plan' && i === train.length) text('＋', r.x + r.w / 2, r.y + r.h * 0.45, 24, '#ffffff55', 'center'); return; }
+      if (drag?.on && drag.car === c) return;
+      const rush = phase === 'run' ? Math.sin(t * 30 + i) * 0.6 : 0, hop = Math.sin((c.hit ?? 0) * Math.PI) * 9;
+      if (c.glow > 0) box(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 12, `rgba(159,227,255,${c.glow * 0.35})`);
+      if (sel?.car === c || pick?.car === c) box(r.x + 3, r.y + 1, r.w - 6, r.h - 2, 12, sel?.car === c ? '#ffffff26' : '#ffc8571f', pick?.car === c ? '#ffc857aa' : null, 1.5);
+      car(c, r.x + 5, r.y + 2 - hop + rush, iw, r.h - 20); text(CARS[c.id].name, r.x + r.w / 2, r.y + r.h - 19, 13, INK, 'center', true, iw);
+      if (c.got !== undefined) text(`+${c.got}`, r.x + r.w / 2, r.y + r.h - 5, 12, c.got ? GOLD : DIM, 'center');
+      if (i === 0 || i === train.length - 1) text(i ? '最後尾' : '先頭', r.x + r.w / 2, r.y + 9, 11, DIM, 'center');
+    });
+    const msg = say(); if (msg && phase !== 'end') text(msg, KIT.w / 2, L.infoY + L.info / 2, phase === 'tally' ? 20 : 15, phase === 'tally' ? (sum >= goal() ? '#8ff0b0' : BAD) : INK, 'center', phase === 'tally', KIT.w - 24);
+    if (phase === 'end') ending();
+    else {
+      g.globalAlpha = phase === 'plan' ? 1 : 0.35;
+      L.cards.forEach((r, i) => {
+        const o = offers[i], lift = sel?.card === i ? 4 : 0, sway = phase === 'plan' && !pick && !sel && KIT.idle > TUNING.hintAfter ? Math.sin(t * 9 + i) * 2.5 : 0;
+        if (!o) { box(r.x, r.y, r.w, r.h, 14, '#ffffff0d', '#ffffff40', 1.5); text('戻す', r.x + r.w / 2, r.y + r.h / 2, 16, DIM, 'center', true); return; }
+        const c = CARS[o.id], y = r.y - lift, x = r.x + sway, same = train.find((q) => q.id === o.id && (q.lv ?? 1) < TOP);
+        g.globalAlpha *= drag?.on && drag.card === i ? 0.35 : 1; box(x, y, r.w, r.h, 14, '#262d57', sel?.card === i ? GOLD : '#4a5390', sel?.card === i ? 3 : 1.5);
+        const ah = Math.min(r.h * 0.4, 62), aw = Math.min(r.w - 26, ah * 1.45); car({ id: o.id }, x + (r.w - aw) / 2, y + 5, aw, ah); text(c.name, x + r.w / 2, y + ah + 13, 15, INK, 'center', true);
+        wrap(c.text, x + 8, y + ah + 32, r.w - 14, 13, 16, '#d5daf0'); if (same) { box(x + r.w - 46, y - 8, 50, 19, 9, GOLD); text('重ねる', x + r.w - 21, y + 2, 12, '#3a2800', 'center', true); }
+        g.globalAlpha = phase === 'plan' ? 1 : 0.35;
+      });
+      if (phase === 'plan') UI.button(L.go, '発車', pick ? '' : '何もつながずに', pick ? UI.GO : '#566089', press); g.globalAlpha = 1;
+      if (phase !== 'plan') text('触ると早送り', L.go.x + L.go.w / 2, L.go.y + L.go.h / 2, 14, DIM, 'center');
+    }
+    if (drag?.on) { const c = drag.car ?? offers[drag.card]; car(c, drag.x - iw / 2, drag.y - L.ch * 0.85, iw, L.ch - 20); }
+    for (const p of pops) { const k = Math.max(0, p.t), a = Math.min(1, (0.9 - k) * 3); g.globalAlpha = a; const s = (20 + p.big * 18) * Math.min(1, 0.6 + k * 5); text(p.s, Math.min(KIT.w - 40, Math.max(40, p.x)) + 1.5, p.y - k * 26 + 2, s, '#000a', 'center', true); text(p.s, Math.min(KIT.w - 40, Math.max(40, p.x)), p.y - k * 26, s, p.color, 'center', true); } g.globalAlpha = 1;
+  }
+  function ending() {
+    const c = L.cards, x = L.low ? c[0].x : KIT.w / 2 - Math.min(360, KIT.w - 32) / 2, w = L.low ? c[2].x + c[2].w - x : Math.min(360, KIT.w - 32), y = L.low ? c[0].y : c[0].y - 24, h = c[0].y + c[0].h - y;
+    box(x, y, w, h, 16, '#262d57', '#4a5390', 1.5); const cx = x + w / 2, s = h / 5.2;
+    text(result.win ? '終着駅まで走りきった' : `${station + 1}駅目で、今夜の運行は終わり`, cx, y + s, 19, result.win ? '#8ff0b0' : INK, 'center', true, w - 20);
+    text(result.win ? `最後の売上 ${sum}` : `目標まで あと ${result.short}`, cx, y + s * 2.1, 17, GOLD, 'center', true);
+    text(`いちばん稼いだ車両: ${CARS[result.top.id].name}（+${result.top.got}）`, cx, y + s * 3.2, 14, INK, 'center', false, w - 20); text(`1駅の最高売上 ${best}`, cx, y + s * 4.2, 13, DIM, 'center');
+    UI.button(L.go, 'もう一度', '', UI.GO, press);
+  }
+
+  /* --- 自動検査が使う、次の操作。1手先だけ見て、売上がいちばん増える置き方を選ぶ --- */
+  function hint() {
+    if (phase === 'end') return { type: 'tap', ...mid(L.go) }; if (phase !== 'plan' || drag) return null; if (pick) return { type: 'tap', ...mid(L.go) };
+    if (!plan) { for (let o = 0; o < 3; o++) for (let i = 0; i < cells().length; i++) { const id = offers[o].id, how = howAt(id, i), u = [...train]; if (!how) continue; if (how === 'stack') u[i] = { ...u[i], lv: (u[i].lv ?? 1) + 1 }; else u.splice(i, how === 'swap' ? 1 : 0, { id }); const s = RULES.run(u).total; if (!plan || s > plan.s) plan = { s, o, i }; } }
+    const to = mid(L.cells[plan.i]); return sel?.card === plan.o ? { type: 'tap', ...to } : { type: 'drag', from: mid(L.cards[plan.o]), to };
+  }
+  begin();
+  return { layout, down, move, up, update, draw, targets, hint, state: () => ({ scene: phase === 'end' ? 'end' : 'play', round: station, feedback: KIT.feedback, paused: KIT.paused, replays: KIT.log.replays }) };
+})();
+window.__game = { targets: GAME.targets, hint: GAME.hint, state: GAME.state }; // 自動検査の窓口
+KIT.start();
+</script>
+</body>
+</html>
